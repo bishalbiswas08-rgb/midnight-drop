@@ -1,10 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Upload, Sparkles, Radio, ChevronDown } from 'lucide-react';
+import { useClockTick } from '../hooks/useClockTick';
 import { splitCountdownMs } from '../utils/time';
 
 interface HeroSectionProps {
-  nyeRemainingMs: number;
+  nyeEpochMs: number;
+  clockOffsetMs: number;
+  tickEnabled: boolean;
   nyeYear: number;
   timezone: string;
   onChooseSong: () => void;
@@ -134,17 +137,17 @@ function HeroWaveform({ envelope }: { envelope: Float32Array | null }) {
   );
 }
 
-export function HeroSection({
-  nyeRemainingMs,
-  nyeYear,
-  timezone,
-  onChooseSong,
-  onTryDemo,
-  isDemoLoading,
-  hasSong,
-  envelope,
-}: HeroSectionProps) {
-  const parts = splitCountdownMs(nyeRemainingMs);
+function HeroCountdownDigits({
+  nyeEpochMs,
+  clockOffsetMs,
+  tickEnabled,
+}: {
+  nyeEpochMs: number;
+  clockOffsetMs: number;
+  tickEnabled: boolean;
+}) {
+  const nowMs = useClockTick(33, clockOffsetMs, tickEnabled);
+  const parts = splitCountdownMs(Math.max(0, nyeEpochMs - nowMs));
 
   const segments = [
     ...(parts.days > 0 ? [{ label: 'DAYS', value: String(parts.days).padStart(2, '0') }] : []),
@@ -153,6 +156,52 @@ export function HeroSection({
     { label: 'SEC', value: String(parts.seconds).padStart(2, '0') },
     { label: 'MS', value: String(parts.milliseconds).padStart(3, '0'), accent: true },
   ];
+
+  return (
+    <div className="flex flex-wrap items-baseline justify-center gap-2 sm:gap-4">
+      {segments.map((seg, i) => (
+        <div key={seg.label} className="flex items-baseline gap-2 sm:gap-4">
+          <div className="flex flex-col items-center">
+            <span
+              className={`font-mono-tabular font-bold leading-none tracking-tight ${
+                seg.accent
+                  ? 'text-2xl text-[#00E5FF] sm:text-4xl'
+                  : 'text-3xl text-white sm:text-6xl'
+              }`}
+            >
+              {seg.value}
+            </span>
+            <span className="mt-1.5 font-mono-tabular text-[10px] tracking-[0.2em] text-white/45 sm:text-[11px]">
+              {seg.label}
+            </span>
+          </div>
+          {i < segments.length - 1 && (
+            <span
+              className={`font-mono-tabular pb-4 text-xl text-white/25 sm:text-4xl ${
+                seg.label === 'SEC' ? 'text-[#00E5FF]/50' : ''
+              }`}
+            >
+              {seg.label === 'SEC' ? '.' : ':'}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const HeroSection = memo(function HeroSection({
+  nyeEpochMs,
+  clockOffsetMs,
+  tickEnabled,
+  nyeYear,
+  timezone,
+  onChooseSong,
+  onTryDemo,
+  isDemoLoading,
+  hasSong,
+  envelope,
+}: HeroSectionProps) {
 
   return (
     <section className="relative z-10 px-4 pb-10 pt-10 sm:px-6 sm:pb-16 sm:pt-14">
@@ -231,35 +280,11 @@ export function HeroSection({
             <span className="font-mono-tabular text-white/50">{timezone}</span>
           </div>
 
-          <div className="flex flex-wrap items-baseline justify-center gap-2 sm:gap-4">
-            {segments.map((seg, i) => (
-              <div key={seg.label} className="flex items-baseline gap-2 sm:gap-4">
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`font-mono-tabular font-bold leading-none tracking-tight ${
-                      seg.accent
-                        ? 'text-2xl text-[#00E5FF] sm:text-4xl'
-                        : 'text-3xl text-white sm:text-6xl'
-                    }`}
-                  >
-                    {seg.value}
-                  </span>
-                  <span className="mt-1.5 font-mono-tabular text-[10px] tracking-[0.2em] text-white/45 sm:text-[11px]">
-                    {seg.label}
-                  </span>
-                </div>
-                {i < segments.length - 1 && (
-                  <span
-                    className={`font-mono-tabular pb-4 text-xl text-white/25 sm:text-4xl ${
-                      seg.label === 'SEC' ? 'text-[#00E5FF]/50' : ''
-                    }`}
-                  >
-                    {seg.label === 'SEC' ? '.' : ':'}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+          <HeroCountdownDigits
+            nyeEpochMs={nyeEpochMs}
+            clockOffsetMs={clockOffsetMs}
+            tickEnabled={tickEnabled}
+          />
 
           <div className="mt-9 border-t border-white/[0.08] pt-8">
             <HeroWaveform envelope={envelope} />
@@ -273,4 +298,4 @@ export function HeroSection({
       </div>
     </section>
   );
-}
+});

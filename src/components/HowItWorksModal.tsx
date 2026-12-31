@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Disc3, Waves, Clock3, Radio, PartyPopper, AlertTriangle } from 'lucide-react';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 
 interface HowItWorksModalProps {
   open: boolean;
@@ -7,6 +8,7 @@ interface HowItWorksModalProps {
 }
 
 export function HowItWorksModal({ open, onClose }: HowItWorksModalProps) {
+  const closeBtnRef = useModalBehavior(open, onClose);
   return (
     <AnimatePresence>
       {open && (
@@ -29,6 +31,7 @@ export function HowItWorksModal({ open, onClose }: HowItWorksModalProps) {
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               className="absolute right-4 top-4 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-white/70 transition-colors hover:bg-white/[0.1] hover:text-white"
@@ -58,8 +61,8 @@ export function HowItWorksModal({ open, onClose }: HowItWorksModalProps) {
                 },
                 {
                   icon: Clock3,
-                  title: '3. Exact Midnight Math',
-                  body: 'Playback Start = Target Midnight − Selected Drop − Audio Output Latency Compensation. You can add manual Bluetooth/speaker calibration without double-counting browser-reported latency.',
+                  title: '3. Exact Midnight Math & Calibration',
+                  body: 'Playback Start = Target Midnight − Selected Drop − Audio Output Latency Compensation. The Calibration tool fires an audio click while delaying the visual flash by your offset so you can align Bluetooth/speaker delay by ear without double-counting browser-reported latency.',
                 },
                 {
                   icon: Radio,

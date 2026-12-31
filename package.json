@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/time.test.ts tests/audioMetadata.test.ts tests/beatDropDetector.test.mjs tests/server.test.mjs"
   },
   "keywords": [],
   "author": "",

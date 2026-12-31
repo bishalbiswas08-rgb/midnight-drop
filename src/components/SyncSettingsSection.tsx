@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Globe2,
   CalendarClock,
@@ -37,6 +37,8 @@ interface SyncSettingsSectionProps {
   onChangeCustomEventDateTimeLocal: (val: string) => void;
   targetEpochMs: number;
   targetLabel: string;
+  isTargetValid: boolean;
+  targetValidationError: string | null;
   playbackStartEpochMs: number;
   dropTimestampMs: number;
   latencyInfo: AudioLatencyInfo;
@@ -50,7 +52,7 @@ interface SyncSettingsSectionProps {
   nowMs: number;
 }
 
-export function SyncSettingsSection({
+export const SyncSettingsSection = memo(function SyncSettingsSection({
   targetMode,
   onChangeTargetMode,
   timezone,
@@ -62,6 +64,8 @@ export function SyncSettingsSection({
   onChangeCustomEventDateTimeLocal,
   targetEpochMs,
   targetLabel,
+  isTargetValid,
+  targetValidationError,
   playbackStartEpochMs,
   dropTimestampMs,
   latencyInfo,
@@ -89,7 +93,7 @@ export function SyncSettingsSection({
     [targetEpochMs, timezone]
   );
 
-  const isStartInPast = playbackStartEpochMs <= nowMs && targetEpochMs > nowMs;
+  const isStartInPast = isTargetValid && playbackStartEpochMs <= nowMs && targetEpochMs > nowMs;
 
   return (
     <section id="step-sync" className="scroll-mt-32 px-4 py-8 sm:px-6 sm:py-10">
@@ -139,6 +143,7 @@ export function SyncSettingsSection({
                 <button
                   key={m.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onChangeTargetMode(m.id)}
                   className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all ${
                     active
@@ -212,6 +217,7 @@ export function SyncSettingsSection({
                     </label>
                     <input
                       type="text"
+                      aria-label="Filter timezones"
                       value={tzFilter}
                       onChange={(e) => setTzFilter(e.target.value)}
                       placeholder="Filter timezones (e.g. Tokyo, New_York, Kolkata)..."
@@ -265,9 +271,22 @@ export function SyncSettingsSection({
                           type="datetime-local"
                           step="1"
                           value={customEventDateTimeLocal}
+                          aria-invalid={!isTargetValid}
+                          aria-describedby={!isTargetValid ? 'event-datetime-error' : undefined}
                           onChange={(e) => onChangeCustomEventDateTimeLocal(e.target.value)}
-                          className="w-full rounded-xl border border-white/12 bg-[#0d0d16] px-3 py-2.5 font-mono-tabular text-xs text-white outline-none focus:border-[#00E5FF]/55"
+                          className={`w-full rounded-xl border bg-[#0d0d16] px-3 py-2.5 font-mono-tabular text-xs text-white outline-none focus:border-[#00E5FF]/55 ${
+                            !isTargetValid ? 'border-red-400/60' : 'border-white/12'
+                          }`}
                         />
+                        {targetValidationError && (
+                          <p
+                            id="event-datetime-error"
+                            role="alert"
+                            className="mt-1.5 text-[11px] text-red-300"
+                          >
+                            {targetValidationError}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -293,7 +312,9 @@ export function SyncSettingsSection({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-white/55">Target ({targetLabel})</span>
                     <span className="font-mono-tabular text-right font-semibold text-white">
-                      {formatDateTimeInZone(targetEpochMs, timezone, { includeMs: true })}
+                      {isTargetValid
+                        ? formatDateTimeInZone(targetEpochMs, timezone, { includeMs: true })
+                        : 'Invalid date/time'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -319,15 +340,19 @@ export function SyncSettingsSection({
                   <span>Calculated Playback Start Time</span>
                 </div>
                 <p className="font-mono-tabular mt-1.5 text-base font-bold text-white sm:text-lg">
-                  {formatDateTimeInZone(playbackStartEpochMs, timezone, { includeMs: true })}
+                  {isTargetValid
+                    ? formatDateTimeInZone(playbackStartEpochMs, timezone, { includeMs: true })
+                    : 'Set a valid target time'}
                 </p>
-                <p className="mt-1 flex items-center gap-1 text-[11px] text-white/45">
-                  <span>Drop lands right at</span>
-                  <ArrowRight className="h-3 w-3 text-[#FF2D95]" />
-                  <span className="font-mono-tabular text-[#ffd1e8]">
-                    {formatDateTimeInZone(targetEpochMs, timezone, { includeDate: false, includeMs: true })}
-                  </span>
-                </p>
+                {isTargetValid && (
+                  <p className="mt-1 flex items-center gap-1 text-[11px] text-white/45">
+                    <span>Drop lands right at</span>
+                    <ArrowRight className="h-3 w-3 text-[#FF2D95]" />
+                    <span className="font-mono-tabular text-[#ffd1e8]">
+                      {formatDateTimeInZone(targetEpochMs, timezone, { includeDate: false, includeMs: true })}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -412,6 +437,7 @@ export function SyncSettingsSection({
                 <div className="flex rounded-lg border border-white/10 bg-black/35 p-0.5 text-[10px] font-semibold">
                   <button
                     type="button"
+                    aria-pressed={latencyInfo.mode === 'auto-plus-manual'}
                     onClick={() => onChangeLatencyMode('auto-plus-manual')}
                     className={`rounded-md px-2.5 py-1 transition-colors ${
                       latencyInfo.mode === 'auto-plus-manual'
@@ -423,6 +449,7 @@ export function SyncSettingsSection({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={latencyInfo.mode === 'manual-only'}
                     onClick={() => onChangeLatencyMode('manual-only')}
                     className={`rounded-md px-2.5 py-1 transition-colors ${
                       latencyInfo.mode === 'manual-only'
@@ -438,16 +465,29 @@ export function SyncSettingsSection({
                   <input
                     type="range"
                     min={0}
-                    max={500}
+                    max={1000}
                     step={5}
-                    value={latencyInfo.manualLatencyMs}
+                    value={Math.min(1000, latencyInfo.manualLatencyMs)}
                     onChange={(e) => onChangeManualLatencyMs(Number(e.target.value))}
                     className="neon-range flex-1"
                     aria-label="Manual latency offset in milliseconds"
                   />
-                  <span className="font-mono-tabular w-14 text-right text-xs font-semibold text-white">
-                    {latencyInfo.manualLatencyMs} ms
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000}
+                      step={5}
+                      value={latencyInfo.manualLatencyMs}
+                      aria-label="Exact manual latency in milliseconds"
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) onChangeManualLatencyMs(Math.round(v));
+                      }}
+                      className="font-mono-tabular w-16 rounded-lg border border-white/12 bg-black/45 px-1.5 py-1 text-right text-xs font-semibold text-white outline-none focus:border-[#00E5FF]"
+                    />
+                    <span className="font-mono-tabular text-[11px] text-white/50">ms</span>
+                  </div>
                 </div>
               </div>
               <p className="mt-2 text-[11px] text-white/45">
@@ -463,6 +503,8 @@ export function SyncSettingsSection({
           <div className="mt-4">
             <button
               type="button"
+              aria-expanded={showLimits}
+              aria-controls="accuracy-limits-panel"
               onClick={() => setShowLimits((v) => !v)}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-white/55 transition-colors hover:text-[#00E5FF]"
             >
@@ -475,7 +517,10 @@ export function SyncSettingsSection({
             </button>
 
             {showLimits && (
-              <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-2xl border border-white/[0.08] bg-black/30 p-4 text-[11px] leading-relaxed text-white/65 sm:grid-cols-2">
+              <div
+                id="accuracy-limits-panel"
+                className="mt-2.5 grid grid-cols-1 gap-2 rounded-2xl border border-white/[0.08] bg-black/30 p-4 text-[11px] leading-relaxed text-white/65 sm:grid-cols-2"
+              >
                 <div>
                   <p className="font-semibold text-white/90">Bluetooth &amp; Wireless Speakers</p>
                   <p className="mt-0.5">
@@ -511,4 +556,4 @@ export function SyncSettingsSection({
       </div>
     </section>
   );
-}
+});

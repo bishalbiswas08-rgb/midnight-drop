@@ -11,6 +11,52 @@ export interface ExtractedTags {
   artworkBlob: Blob | null;
 }
 
+const MAX_ARTWORK_BYTES = 8 * 1024 * 1024;
+const MAX_MP4_DEPTH = 12;
+const MAX_MP4_ATOMS = 2000;
+
+/** Confirm embedded cover art matches a safe raster image signature (JPEG, PNG, WebP). */
+function detectSafeImageMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (bytes.length < 12 || bytes.length > MAX_ARTWORK_BYTES) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function toSafeArtworkBlob(payload: Uint8Array): Blob | null {
+  const safeMime = detectSafeImageMime(payload);
+  if (!safeMime) return null;
+  return new Blob([payload.slice()], { type: safeMime });
+}
+
 function cleanFileName(fileName: string): { title: string; artist: string } {
   const base = fileName
     .replace(/\.[^/.]+$/, '')
@@ -85,7 +131,9 @@ function parseId3v2(buffer: ArrayBuffer): Partial<ExtractedTags> {
   // Skip extended header (v2.3 / v2.4)
   if ((flags & 0x40) !== 0 && offset + 4 <= limit) {
     const extSize = version === 4 ? readSynchsafe(view, offset) : view.getUint32(offset, false);
-    offset += version === 4 ? extSize : extSize + 4;
+    const nextOffset = offset + (version === 4 ? extSize : extSize + 4);
+    if (extSize <= 0 || nextOffset <= offset || nextOffset > limit) return result;
+    offset = nextOffset;
   }
 
   while (offset < limit) {
@@ -105,14 +153,11 @@ function parseId3v2(buffer: ArrayBuffer): Partial<ExtractedTags> {
         result.album = decodeId3Text(payload.subarray(1), payload[0]);
       } else if (frameId === 'PIC' && payload.length > 6 && !result.artworkBlob) {
         const encoding = payload[0];
-        const imgFormat = String.fromCharCode(payload[1], payload[2], payload[3]).toUpperCase();
         const descStart = 5;
         const descEnd = findTerminator(payload, descStart, encoding === 1 || encoding === 2);
         const imgStart = descEnd + (encoding === 1 || encoding === 2 ? 2 : 1);
         if (imgStart < payload.length) {
-          const mime = imgFormat === 'PNG' ? 'image/png' : 'image/jpeg';
-          const copy = payload.slice(imgStart);
-          result.artworkBlob = new Blob([copy], { type: mime });
+          result.artworkBlob = toSafeArtworkBlob(payload.subarray(imgStart));
         }
       }
       offset += frameSize;
@@ -140,15 +185,14 @@ function parseId3v2(buffer: ArrayBuffer): Partial<ExtractedTags> {
       } else if (frameId === 'APIC' && payload.length > 4 && !result.artworkBlob) {
         const encoding = payload[0];
         const mimeEnd = findTerminator(payload, 1, false);
-        const mimeRaw = decodeId3Text(payload.subarray(1, mimeEnd), 0) || 'image/jpeg';
-        const mime = mimeRaw === 'image/png' || mimeRaw === 'image/webp' ? mimeRaw : 'image/jpeg';
         const descStart = mimeEnd + 2; // skip null + picture type byte
         const isUtf16 = encoding === 1 || encoding === 2;
-        const descEnd = findTerminator(payload, descStart, isUtf16);
-        const imgStart = descEnd + (isUtf16 ? 2 : 1);
-        if (imgStart < payload.length) {
-          const copy = payload.slice(imgStart);
-          result.artworkBlob = new Blob([copy], { type: mime });
+        if (descStart < payload.length) {
+          const descEnd = findTerminator(payload, descStart, isUtf16);
+          const imgStart = descEnd + (isUtf16 ? 2 : 1);
+          if (imgStart < payload.length) {
+            result.artworkBlob = toSafeArtworkBlob(payload.subarray(imgStart));
+          }
         }
       }
 
@@ -179,10 +223,13 @@ function parseMp4Tags(buffer: ArrayBuffer): Partial<ExtractedTags> {
   if (ftyp !== 'ftyp') return result;
 
   const containers = new Set(['moov', 'udta', 'meta', 'ilst']);
+  let visitedAtoms = 0;
 
-  const walk = (start: number, end: number) => {
+  const walk = (start: number, end: number, depth: number) => {
+    if (depth > MAX_MP4_DEPTH || start >= end) return;
     let pos = start;
     while (pos + 8 <= end) {
+      if (++visitedAtoms > MAX_MP4_ATOMS) return;
       let size = view.getUint32(pos, false);
       const type = readAscii(bytes, pos + 4, 4);
       let headerSize = 8;
@@ -204,7 +251,7 @@ function parseMp4Tags(buffer: ArrayBuffer): Partial<ExtractedTags> {
       if (containers.has(type)) {
         // 'meta' has a 4-byte version/flags field before child atoms
         const childStart = type === 'meta' ? bodyStart + 4 : bodyStart;
-        walk(childStart, bodyEnd);
+        walk(childStart, bodyEnd, depth + 1);
       } else if (type === '\xa9nam' || type === '\xa9ART' || type === '\xa9alb' || type === 'covr') {
         // Look inside for 'data' atom
         let inner = bodyStart;
@@ -213,7 +260,6 @@ function parseMp4Tags(buffer: ArrayBuffer): Partial<ExtractedTags> {
           const dataType = readAscii(bytes, inner + 4, 4);
           if (dataSize < 16 || inner + dataSize > bodyEnd) break;
           if (dataType === 'data') {
-            const typeIndicator = view.getUint32(inner + 8, false);
             const payload = bytes.subarray(inner + 16, inner + dataSize);
             if (type === '\xa9nam' && !result.title) {
               result.title = utf8.decode(payload).trim();
@@ -222,8 +268,7 @@ function parseMp4Tags(buffer: ArrayBuffer): Partial<ExtractedTags> {
             } else if (type === '\xa9alb' && !result.album) {
               result.album = utf8.decode(payload).trim();
             } else if (type === 'covr' && !result.artworkBlob) {
-              const mime = typeIndicator === 14 ? 'image/png' : 'image/jpeg';
-              result.artworkBlob = new Blob([payload.slice()], { type: mime });
+              result.artworkBlob = toSafeArtworkBlob(payload);
             }
           }
           inner += dataSize;
@@ -234,7 +279,7 @@ function parseMp4Tags(buffer: ArrayBuffer): Partial<ExtractedTags> {
     }
   };
 
-  walk(0, buffer.byteLength);
+  walk(0, buffer.byteLength, 0);
   return result;
 }
 

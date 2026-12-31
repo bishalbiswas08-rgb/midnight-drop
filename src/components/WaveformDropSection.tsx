@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import RegionsPlugin, { type Region } from 'wavesurfer.js/plugins/regions';
 import {
@@ -80,7 +80,7 @@ function makeMarkerLabel(text: string, color: string, primary = false): HTMLElem
   return el;
 }
 
-export function WaveformDropSection({
+export const WaveformDropSection = memo(function WaveformDropSection({
   song,
   audioBuffer,
   analysis,
@@ -101,6 +101,12 @@ export function WaveformDropSection({
   const isDraggingRef = useRef(false);
   const dropMsRef = useRef(dropMs);
   dropMsRef.current = dropMs;
+  const isArmedRef = useRef(isArmed);
+  isArmedRef.current = isArmed;
+  const onChangeDropMsRef = useRef(onChangeDropMs);
+  onChangeDropMsRef.current = onChangeDropMs;
+  const prevZoomRef = useRef(0);
+  const flashTimeoutRef = useRef<number | null>(null);
 
   const [zoomPxPerSec, setZoomPxPerSec] = useState(0); // 0 = fit full song
   const [playheadSec, setPlayheadSec] = useState(0);
@@ -112,6 +118,17 @@ export function WaveformDropSection({
   const lastFlashCheckRef = useRef(false);
   const previewEndSecRef = useRef<number | null>(null);
   const previewTargetDropMsRef = useRef<number | null>(null);
+
+  const triggerDropFlash = useCallback((durationMs = 650) => {
+    setDropFlash(true);
+    if (flashTimeoutRef.current !== null) {
+      window.clearTimeout(flashTimeoutRef.current);
+    }
+    flashTimeoutRef.current = window.setTimeout(() => {
+      flashTimeoutRef.current = null;
+      setDropFlash(false);
+    }, durationMs);
+  }, []);
 
   const durationSec = song ? song.durationMs / 1000 : 0;
   const peaks = useMemo(
@@ -156,14 +173,15 @@ export function WaveformDropSection({
 
     // Clicking anywhere on waveform places the midnight drop marker (unless armed)
     ws.on('interaction', (newTimeSec: number) => {
-      if (isArmed) return;
+      if (isArmedRef.current) return;
       const ms = clamp(Math.round(newTimeSec * 1000), 0, Math.round(audioBuffer.duration * 1000));
-      onChangeDropMs(ms);
+      setPlayheadSec(newTimeSec);
+      onChangeDropMsRef.current(ms);
     });
 
     // Live dragging of primary drop marker
     regions.on('region-update', (region) => {
-      if (region.id === 'primary-drop') {
+      if (region.id === 'primary-drop' && !isArmedRef.current) {
         isDraggingRef.current = true;
         const ms = clamp(Math.round(region.start * 1000), 0, Math.round(audioBuffer.duration * 1000));
         setManualInput(formatDurationMs(ms));
@@ -171,21 +189,28 @@ export function WaveformDropSection({
     });
 
     regions.on('region-updated', (region) => {
-      if (region.id === 'primary-drop') {
+      if (region.id === 'primary-drop' && !isArmedRef.current) {
         isDraggingRef.current = false;
         const ms = clamp(Math.round(region.start * 1000), 0, Math.round(audioBuffer.duration * 1000));
-        onChangeDropMs(ms);
+        onChangeDropMsRef.current(ms);
       }
     });
 
     regions.on('region-clicked', (region, e) => {
       e.stopPropagation();
+      if (isArmedRef.current) return;
       if (region.id.startsWith('drop-candidate-')) {
         const ms = clamp(Math.round(region.start * 1000), 0, Math.round(audioBuffer.duration * 1000));
-        onChangeDropMs(ms);
+        onChangeDropMsRef.current(ms);
       }
     });
 
+    prevZoomRef.current = 0;
+    previewEndSecRef.current = null;
+    previewTargetDropMsRef.current = null;
+    lastFlashCheckRef.current = false;
+    setPreviewLabel(null);
+    setIsPlayingPreview(false);
     setZoomPxPerSec(0);
     setPlayheadSec(0);
 
@@ -195,8 +220,6 @@ export function WaveformDropSection({
       wsRef.current = null;
       ws.destroy();
     };
-    // Intentionally recreate only when buffer changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioBuffer, peaks]);
 
   // Keep suggestion & primary drop markers synchronized on WaveSurfer
@@ -254,52 +277,59 @@ export function WaveformDropSection({
     primaryRegionRef.current = primary;
   }, [analysis, audioBuffer, dropMs, isArmed]);
 
-  // Apply zoom updates
+  // Apply zoom updates without hijacking scroll position while nudging/editing dropMs
   useEffect(() => {
     if (!wsRef.current || !audioBuffer) return;
     try {
       wsRef.current.zoom(zoomPxPerSec);
-      if (zoomPxPerSec > 0) {
-        wsRef.current.setScrollTime(Math.max(0, dropMs / 1000 - 4));
+      if (prevZoomRef.current === 0 && zoomPxPerSec > 0) {
+        wsRef.current.setScrollTime(Math.max(0, dropMsRef.current / 1000 - 4));
       }
+      prevZoomRef.current = zoomPxPerSec;
     } catch {
       // Safe fallback
     }
-  }, [zoomPxPerSec, audioBuffer, dropMs]);
+  }, [zoomPxPerSec, audioBuffer]);
 
-  // Track audioEngine preview playhead at 60fps & flash when crossing drop moment
+  // Track audioEngine preview playhead only while preview playback is active
   useEffect(() => {
+    if (!isPlayingPreview) return;
     let rafId = 0;
+
     const tick = () => {
       const playing = audioEngine.isPreviewPlaying();
-      setIsPlayingPreview(playing);
-
-      if (playing) {
-        const pos = audioEngine.getPreviewPositionSec();
-        setPlayheadSec(pos);
-        if (wsRef.current) {
-          wsRef.current.setTime(clamp(pos, 0, durationSec));
-        }
-
-        // Flash right as preview crosses the target drop timestamp
-        const targetMs = previewTargetDropMsRef.current ?? dropMsRef.current;
-        const distMs = targetMs - pos * 1000;
-        const crossingNow = distMs <= 120 && distMs >= -450;
-        if (crossingNow && !lastFlashCheckRef.current) {
-          setDropFlash(true);
-          window.setTimeout(() => setDropFlash(false), 650);
-        }
-        lastFlashCheckRef.current = crossingNow;
-
-        if (previewEndSecRef.current !== null && pos >= previewEndSecRef.current) {
-          audioEngine.stopPreview();
-          previewEndSecRef.current = null;
-          previewTargetDropMsRef.current = null;
-          setPreviewLabel(null);
-        }
-      } else if (previewLabel) {
+      if (!playing) {
+        setIsPlayingPreview(false);
         setPreviewLabel(null);
+        previewEndSecRef.current = null;
+        previewTargetDropMsRef.current = null;
         lastFlashCheckRef.current = false;
+        return;
+      }
+
+      const pos = audioEngine.getPreviewPositionSec();
+      setPlayheadSec(pos);
+      if (wsRef.current) {
+        wsRef.current.setTime(clamp(pos, 0, durationSec));
+      }
+
+      // Flash right as preview crosses the target drop timestamp
+      const targetMs = previewTargetDropMsRef.current ?? dropMsRef.current;
+      const distMs = targetMs - pos * 1000;
+      const crossingNow = distMs <= 120 && distMs >= -450;
+      if (crossingNow && !lastFlashCheckRef.current) {
+        triggerDropFlash(650);
+      }
+      lastFlashCheckRef.current = crossingNow;
+
+      if (previewEndSecRef.current !== null && pos >= previewEndSecRef.current) {
+        audioEngine.stopPreview();
+        previewEndSecRef.current = null;
+        previewTargetDropMsRef.current = null;
+        lastFlashCheckRef.current = false;
+        setPreviewLabel(null);
+        setIsPlayingPreview(false);
+        return;
       }
 
       rafId = requestAnimationFrame(tick);
@@ -307,24 +337,39 @@ export function WaveformDropSection({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [durationSec, previewLabel]);
+  }, [isPlayingPreview, durationSec, triggerDropFlash]);
 
-  // Stop preview on unmount
+  // Stop preview and clear flash timer on unmount
   useEffect(() => {
     return () => {
       audioEngine.stopPreview();
+      if (flashTimeoutRef.current !== null) {
+        window.clearTimeout(flashTimeoutRef.current);
+      }
     };
   }, []);
 
-  const handleStop = () => {
+  // Stop preview automatically when armed
+  useEffect(() => {
+    if (isArmed && isPlayingPreview) {
+      audioEngine.stopPreview();
+      previewEndSecRef.current = null;
+      previewTargetDropMsRef.current = null;
+      setPreviewLabel(null);
+      setIsPlayingPreview(false);
+    }
+  }, [isArmed, isPlayingPreview]);
+
+  const handleStop = useCallback(() => {
     audioEngine.stopPreview();
     previewEndSecRef.current = null;
     previewTargetDropMsRef.current = null;
+    lastFlashCheckRef.current = false;
     setPreviewLabel(null);
     setIsPlayingPreview(false);
-  };
+  }, []);
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = useCallback(() => {
     if (!song || isArmed) return;
     if (isPlayingPreview) {
       handleStop();
@@ -333,20 +378,47 @@ export function WaveformDropSection({
     const startSec = playheadSec >= durationSec - 0.2 ? 0 : playheadSec;
     previewEndSecRef.current = null;
     previewTargetDropMsRef.current = dropMs;
+    lastFlashCheckRef.current = false;
     setPreviewLabel('Playing');
     audioEngine.playPreview(startSec);
-  };
+    setIsPlayingPreview(true);
+  }, [song, isArmed, isPlayingPreview, handleStop, playheadSec, durationSec, dropMs]);
+
+  // Space hotkey to toggle preview playback when focus is outside form/interactive elements
+  useEffect(() => {
+    if (!song || isArmed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'BUTTON' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleTogglePlay();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [song, isArmed, handleTogglePlay]);
 
   const handlePreviewDrop = (targetMs: number, label: string, leadSec = 10, tailSec = 7) => {
     if (!song || isArmed) return;
     const startSec = Math.max(0, targetMs / 1000 - leadSec);
-    const totalDur = Math.min(durationSec - startSec, (targetMs / 1000 - startSec) + tailSec);
+    const totalDur = Math.min(durationSec - startSec, targetMs / 1000 - startSec + tailSec);
     previewTargetDropMsRef.current = targetMs;
     previewEndSecRef.current = startSec + totalDur;
     lastFlashCheckRef.current = false;
     setPreviewLabel(label);
     setPlayheadSec(startSec);
     audioEngine.playPreview(startSec, totalDur);
+    setIsPlayingPreview(true);
     if (wsRef.current && zoomPxPerSec > 0) {
       wsRef.current.setScrollTime(Math.max(0, startSec - 1));
     }
@@ -359,8 +431,7 @@ export function WaveformDropSection({
       : playheadSec;
     const ms = clamp(Math.round(currentSec * 1000), 0, song.durationMs);
     onChangeDropMs(ms);
-    setDropFlash(true);
-    window.setTimeout(() => setDropFlash(false), 380);
+    triggerDropFlash(380);
   };
 
   const handleNudge = (deltaMs: number) => {
@@ -470,7 +541,14 @@ export function WaveformDropSection({
                       {analysisProgress}%
                     </span>
                   </div>
-                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    role="progressbar"
+                    aria-label="Beat drop analysis progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={analysisProgress}
+                    className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"
+                  >
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] via-[#8B5CF6] to-[#FF2D95] transition-all duration-150"
                       style={{ width: `${analysisProgress}%` }}
@@ -537,6 +615,7 @@ export function WaveformDropSection({
                           <button
                             type="button"
                             disabled={isArmed}
+                            aria-pressed={isSelected}
                             onClick={() => handleSelectCandidate(cand)}
                             className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-bold transition-colors disabled:opacity-40 ${
                               isSelected
@@ -639,6 +718,7 @@ export function WaveformDropSection({
                     onClick={() => setZoomPxPerSec(0)}
                     className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-[10px] font-semibold text-white/70 hover:text-white"
                     title="Fit whole song"
+                    aria-label="Fit entire waveform"
                   >
                     <Maximize className="h-3.5 w-3.5" />
                   </button>
@@ -679,7 +759,7 @@ export function WaveformDropSection({
               </div>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono-tabular text-[11px] text-white/45">
-                <span>Click waveform or drag the pink DROP marker to set your exact moment</span>
+                <span>Click waveform, drag DROP marker, or press Space to preview</span>
                 <span>
                   Zoom: {zoomPxPerSec === 0 ? 'Fit' : `${zoomPxPerSec} px/s`} · Duration:{' '}
                   {formatDurationMs(song.durationMs)}
@@ -699,6 +779,8 @@ export function WaveformDropSection({
                       type="text"
                       disabled={isArmed}
                       value={manualInput}
+                      aria-invalid={Boolean(inputError)}
+                      aria-describedby={inputError ? 'manual-drop-error' : undefined}
                       onChange={(e) => {
                         setManualInput(e.target.value);
                         setInputError(null);
@@ -719,7 +801,11 @@ export function WaveformDropSection({
                       Set
                     </button>
                   </div>
-                  {inputError && <span className="text-[11px] text-red-300">{inputError}</span>}
+                  {inputError && (
+                    <span id="manual-drop-error" role="alert" className="text-[11px] text-red-300">
+                      {inputError}
+                    </span>
+                  )}
                 </div>
 
                 {/* Fine-tune buttons: ±1s, ±100ms, ±10ms */}
@@ -749,4 +835,4 @@ export function WaveformDropSection({
       </div>
     </section>
   );
-}
+});
