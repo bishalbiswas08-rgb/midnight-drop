@@ -22,6 +22,6 @@
 
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', resolved === 'dark' ? '#0A0B0D' : '#F6F6F4');
+    meta.setAttribute('content', resolved === 'dark' ? '#0B0D0B' : '#F5F1E8');
   }
 })();

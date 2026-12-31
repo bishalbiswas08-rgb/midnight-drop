@@ -61,8 +61,8 @@ interface Shockwave {
   color: string;
 }
 
-// Refined luxury pyrotechnic palette: champagne gold, warm ivory, cerulean, coral-vermilion, soft silver-violet
-const PALETTE = ['#F5D08A', '#FFF6E0', '#5EA8FF', '#FF5C4D', '#D6CEFF', '#E5B96F'];
+// Strong Midnight Matcha + Molten Amber + Pistachio + Cream pyrotechnic palette
+const PALETTE = ['#34E57A', '#F59E0B', '#A3E635', '#FDE68A', '#F4F5EE', '#FB923C'];
 const MAX_SPARKS = 540;
 const MAX_SHOCKWAVES = 16;
 

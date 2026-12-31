@@ -5,12 +5,14 @@ import { HeroSection } from './components/HeroSection';
 import { StepIndicator } from './components/StepIndicator';
 import { SongUploadSection } from './components/SongUploadSection';
 import { WaveformDropSection } from './components/WaveformDropSection';
+import { LyricsSyncPanel } from './components/LyricsSyncPanel';
 import { SyncSettingsSection } from './components/SyncSettingsSection';
 import { CountdownArmSection } from './components/CountdownArmSection';
 import { HowItWorksModal } from './components/HowItWorksModal';
 import { TestModeDrawer } from './components/TestModeDrawer';
 import { CalibrationModal } from './components/CalibrationModal';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
+import { SpotifyNyePlayer } from './components/SpotifyNyePlayer';
 import { Toast, type ToastMessage } from './components/Toast';
 import { Logo } from './components/Logo';
 import { useTheme } from './hooks/useTheme';
@@ -131,6 +133,10 @@ export function App() {
   const [isTestDrawerOpen, setIsTestDrawerOpen] = useState(false);
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [lyricsQueryOverride, setLyricsQueryOverride] = useState<{
+    id: number;
+    query: string;
+  } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // Refs for cancellation & scheduler lifecycle
@@ -1036,6 +1042,14 @@ export function App() {
             onTryDemo={() => void handleTryDemo()}
           />
 
+          <LyricsSyncPanel
+            song={song}
+            dropMs={dropMs}
+            onChangeDropMs={handleChangeDropMs}
+            isArmed={isArmed}
+            externalQuery={lyricsQueryOverride}
+          />
+
           <SyncSettingsSection
             targetMode={targetMode}
             onChangeTargetMode={handleChangeTargetMode}
@@ -1095,6 +1109,16 @@ export function App() {
             onResumeAudio={() => void handleResumeAudio()}
             onEnterFullscreen={() => void handleToggleFullscreen()}
             isFullscreen={isFullscreen}
+          />
+
+          <SpotifyNyePlayer
+            resolvedTheme={resolvedTheme}
+            onFindLyrics={(query) => {
+              setLyricsQueryOverride({ id: Date.now(), query });
+              document
+                .getElementById('lyrics-timing')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
           />
         </main>
 

@@ -3,6 +3,7 @@ import {
   Minimize2,
   HelpCircle,
   FlaskConical,
+  Headphones,
   Sun,
   Moon,
   Monitor,
@@ -110,7 +111,18 @@ export function Navbar({
         </nav>
 
         {/* Compact right utility actions */}
-        <nav className="flex shrink-0 items-center gap-1" aria-label="Utility navigation">
+        <nav className="flex shrink-0 items-center gap-0.5 sm:gap-1" aria-label="Utility navigation">
+          <button
+            type="button"
+            onClick={() => onJumpTo('nye-spotify')}
+            className="md-btn md-btn-ghost h-8 px-2 text-xs sm:px-2.5"
+            aria-label="Top New Year songs on Spotify"
+            title="Top New Year songs on Spotify"
+          >
+            <Headphones className="h-4 w-4 text-[var(--md-success)] sm:h-3.5 sm:w-3.5" />
+            <span className="hidden md:inline">Songs</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenHowItWorks}

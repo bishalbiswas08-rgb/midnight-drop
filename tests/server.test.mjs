@@ -67,6 +67,8 @@ test('production server enforces security headers, API semantics, traversal prot
     assert.equal(health.headers['x-content-type-options'], 'nosniff');
     assert.equal(health.headers['x-frame-options'], 'DENY');
     assert.ok(health.headers['content-security-policy']?.includes("object-src 'none'"));
+    assert.ok(health.headers['content-security-policy']?.includes('frame-src https://open.spotify.com'));
+    assert.ok(health.headers['content-security-policy']?.includes('https://lrclib.net'));
     const healthJson = JSON.parse(health.body);
     assert.equal(healthJson.status, 'ok');
     assert.equal(healthJson.distReady, true);

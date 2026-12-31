@@ -625,14 +625,14 @@ export function CountdownArmSection({
               className="pointer-events-none absolute inset-0 transition-opacity duration-500"
               style={{
                 background: isFinalTenSeconds
-                  ? 'radial-gradient(circle at 50% 50%, rgba(255,90,71,0.18) 0%, rgba(229,185,111,0.08) 38%, transparent 72%)'
-                  : 'radial-gradient(circle at 50% 50%, rgba(229,185,111,0.07) 0%, transparent 62%)',
+                  ? 'radial-gradient(circle at 50% 50%, rgba(52,229,122,0.22) 0%, rgba(245,158,11,0.12) 38%, transparent 72%)'
+                  : 'radial-gradient(circle at 50% 50%, rgba(52,229,122,0.10) 0%, transparent 62%)',
               }}
               aria-hidden="true"
             />
 
             <div className="relative z-10 text-center">
-              <p className="font-mono-tabular text-[11px] font-semibold uppercase tracking-[0.26em] text-[#E5B96F]">
+              <p className="font-mono-tabular text-[11px] font-semibold uppercase tracking-[0.26em] text-[#34E57A]">
                 {phase === 'armed-playing' ? 'Playing in sync' : 'Armed'} · {targetLabel}
               </p>
 
@@ -664,8 +664,8 @@ export function CountdownArmSection({
                   <span>{pad(targetParts.minutes)}</span>
                   <span className="text-white/30">:</span>
                   <span>{pad(targetParts.seconds)}</span>
-                  <span className="text-[0.55em] text-[#FF5A47]">.</span>
-                  <span className="text-[0.55em] text-[#FF5A47]">{pad(targetParts.milliseconds, 3)}</span>
+                  <span className="text-[0.55em] text-[#F59E0B]">.</span>
+                  <span className="text-[0.55em] text-[#F59E0B]">{pad(targetParts.milliseconds, 3)}</span>
                 </div>
               )}
 
@@ -677,7 +677,7 @@ export function CountdownArmSection({
               )}
             </div>
 
-            <div className="fixed bottom-6 flex items-center gap-2 rounded-[8px] border border-white/12 bg-[#0E1014]/85 p-2 backdrop-blur-md">
+            <div className="fixed bottom-6 flex items-center gap-2 rounded-[8px] border border-white/12 bg-[#0F130F]/88 p-2 backdrop-blur-md">
               <button
                 type="button"
                 onClick={() => setFocusView(false)}
@@ -692,12 +692,12 @@ export function CountdownArmSection({
                 aria-label={muted ? 'Unmute audio' : 'Mute audio'}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-white/80 hover:bg-white/10"
               >
-                {muted ? <VolumeX className="h-4 w-4 text-[#FF6459]" /> : <Volume2 className="h-4 w-4" />}
+                {muted ? <VolumeX className="h-4 w-4 text-[#FF6B5E]" /> : <Volume2 className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={onDisarm}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[#FF5A47] px-3 text-xs font-semibold text-white hover:bg-[#FF7161]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[#34E57A] px-3 text-xs font-semibold text-[#0B0D0B] hover:bg-[#52EE90]"
               >
                 <Square className="h-3 w-3 fill-current" />
                 Disarm

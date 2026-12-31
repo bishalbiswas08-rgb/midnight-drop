@@ -24,16 +24,16 @@ const CHRONO_PALETTES: Record<
   { base: string; accent: string; drop: string; tick: string }
 > = {
   dark: {
-    base: 'rgba(180, 188, 200, 0.44)',
-    accent: '#4C8FFF',
-    drop: '#FF5A47',
-    tick: 'rgba(255, 255, 255, 0.16)',
+    base: 'rgba(181, 192, 176, 0.40)',
+    accent: '#F59E0B',
+    drop: '#34E57A',
+    tick: 'rgba(212, 230, 204, 0.18)',
   },
   light: {
-    base: 'rgba(17, 19, 23, 0.24)',
-    accent: '#1F64D8',
-    drop: '#D93829',
-    tick: 'rgba(17, 19, 23, 0.18)',
+    base: 'rgba(139, 117, 96, 0.30)',
+    accent: '#8E603B',
+    drop: '#4A7447',
+    tick: 'rgba(94, 72, 50, 0.20)',
   },
 };
 
