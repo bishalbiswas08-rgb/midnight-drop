@@ -225,7 +225,7 @@ export const SongUploadSection = memo(function SongUploadSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--md-success)]">
                     <span className="h-1.5 w-1.5 rounded-full bg-[var(--md-success)]" aria-hidden="true" />
-                    Ready in memory
+                    Ready — press Play in Step 02 to listen
                   </span>
                   <span className="text-[var(--md-border-strong)]">·</span>
                   <span className="truncate font-mono-tabular text-[10px] text-[var(--md-text-muted)]">

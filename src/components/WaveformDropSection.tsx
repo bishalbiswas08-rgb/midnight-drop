@@ -12,6 +12,7 @@ import {
   Loader2,
   RotateCcw,
   Volume2,
+  VolumeX,
   Undo2,
   AudioWaveform,
 } from 'lucide-react';
@@ -32,6 +33,10 @@ interface WaveformDropSectionProps {
   onReanalyze: () => void;
   isArmed: boolean;
   resolvedTheme: ResolvedTheme;
+  volume: number;
+  muted: boolean;
+  onChangeVolume: (v: number) => void;
+  onToggleMute: () => void;
   onRequestSong: () => void;
   onTryDemo: () => void;
 }
@@ -143,6 +148,10 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   onReanalyze,
   isArmed,
   resolvedTheme,
+  volume,
+  muted,
+  onChangeVolume,
+  onToggleMute,
   onRequestSong,
   onTryDemo,
 }: WaveformDropSectionProps) {
@@ -169,6 +178,33 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   const lastFlashCheckRef = useRef(false);
   const previewEndSecRef = useRef<number | null>(null);
   const previewTargetDropMsRef = useRef<number | null>(null);
+  const isScrubbingRef = useRef(false);
+
+  // Gentle quadratic zoom mapping so low values give fine, predictable control
+  const MAX_ZOOM_PX = 180;
+  const sliderToZoom = (val: number) =>
+    val <= 0 ? 0 : Math.max(4, Math.round(Math.pow(val / 100, 1.85) * MAX_ZOOM_PX));
+  const zoomToSlider = (px: number) =>
+    px <= 0 ? 0 : clamp(Math.round(Math.pow(px / MAX_ZOOM_PX, 1 / 1.85) * 100), 1, 100);
+  const zoomSliderValue = zoomToSlider(zoomPxPerSec);
+
+  const handleScrubPreview = (newSec: number, commitAudio: boolean) => {
+    const clampedSec = clamp(newSec, 0, durationSec);
+    setPlayheadSec(clampedSec);
+    if (wsRef.current) {
+      wsRef.current.setTime(clampedSec);
+    }
+    if (zoomPxPerSec > 0 && wsRef.current) {
+      wsRef.current.setScrollTime(Math.max(0, clampedSec - 2));
+    }
+    if (commitAudio && isPlayingPreview && !isArmed) {
+      previewEndSecRef.current = null;
+      previewTargetDropMsRef.current = dropMs;
+      lastFlashCheckRef.current = false;
+      setPreviewLabel('Playing');
+      audioEngine.playPreview(clampedSec);
+    }
+  };
 
   const triggerDropFlash = useCallback((durationMs = 520) => {
     setDropFlash(true);
@@ -396,9 +432,11 @@ export const WaveformDropSection = memo(function WaveformDropSection({
       }
 
       const pos = audioEngine.getPreviewPositionSec();
-      setPlayheadSec(pos);
-      if (wsRef.current) {
-        wsRef.current.setTime(clamp(pos, 0, durationSec));
+      if (!isScrubbingRef.current) {
+        setPlayheadSec(pos);
+        if (wsRef.current) {
+          wsRef.current.setTime(clamp(pos, 0, durationSec));
+        }
       }
 
       const targetMs = previewTargetDropMsRef.current ?? dropMsRef.current;
@@ -663,11 +701,42 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                   </span>
                 </div>
 
-                {/* Zoom controls */}
-                <div className="flex items-center gap-1.5">
+                {/* Compact output volume + zoom controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 border-r border-[var(--md-border)] pr-2">
+                    <button
+                      type="button"
+                      onClick={onToggleMute}
+                      className="md-btn md-btn-ghost h-8 w-8 px-0"
+                      aria-label={muted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
+                      title={muted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
+                    >
+                      {muted || volume === 0 ? (
+                        <VolumeX className="h-3.5 w-3.5 text-[var(--md-error)]" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5 text-[var(--md-drop)]" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={muted ? 0 : volume}
+                      onChange={(e) => onChangeVolume(Number(e.target.value))}
+                      className="studio-range w-16 sm:w-20"
+                      aria-label="Preview volume"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setZoomPxPerSec((z) => (z <= 25 ? 0 : Math.max(0, z - 40)))}
+                    onClick={() =>
+                      setZoomPxPerSec((z) =>
+                        z <= 8 ? 0 : z <= 40 ? Math.max(0, z - 8) : Math.max(0, z - 15)
+                      )
+                    }
                     className="md-btn md-btn-ghost h-8 w-8 px-0"
                     aria-label="Zoom out waveform"
                   >
@@ -676,16 +745,22 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                   <input
                     type="range"
                     min={0}
-                    max={260}
-                    step={10}
-                    value={zoomPxPerSec}
-                    onChange={(e) => setZoomPxPerSec(Number(e.target.value))}
+                    max={100}
+                    step={1}
+                    value={zoomSliderValue}
+                    onChange={(e) => setZoomPxPerSec(sliderToZoom(Number(e.target.value)))}
                     className="studio-range w-20 sm:w-28"
                     aria-label="Waveform zoom level"
                   />
                   <button
                     type="button"
-                    onClick={() => setZoomPxPerSec((z) => Math.min(260, z + 40))}
+                    onClick={() =>
+                      setZoomPxPerSec((z) =>
+                        z < 40
+                          ? Math.min(MAX_ZOOM_PX, z + 8)
+                          : Math.min(MAX_ZOOM_PX, z + 15)
+                      )
+                    }
                     className="md-btn md-btn-ghost h-8 w-8 px-0"
                     aria-label="Zoom in waveform"
                   >
@@ -701,8 +776,25 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                     <Maximize className="h-3 w-3" />
                     <span className="hidden sm:inline">Fit</span>
                   </button>
+                  </div>
                 </div>
               </div>
+
+              {(muted || volume === 0) && (
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--md-warning-border)] bg-[var(--md-warning-soft)] px-4 py-2 text-xs text-[var(--md-warning)] sm:px-5">
+                  <span>Audio output is muted (0%). Unmute to hear playback.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (muted) onToggleMute();
+                      if (volume === 0) onChangeVolume(0.85);
+                    }}
+                    className="md-btn md-btn-secondary h-7 px-2.5 text-[11px]"
+                  >
+                    Unmute
+                  </button>
+                </div>
+              )}
 
               {/* Active preview status strip */}
               {isPlayingPreview && previewTimeRemainingToDrop !== null && (
@@ -736,9 +828,70 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                 )}
               </div>
 
+              {/* Playback Scrubber / Seek Slider */}
+              <div className="flex items-center gap-3 border-t border-[var(--md-border)] bg-[var(--md-surface)] px-4 py-3 sm:px-5">
+                <span className="font-mono-tabular w-[68px] shrink-0 text-[11px] font-semibold text-[var(--md-text)]">
+                  {formatDurationMs(playheadSec * 1000, false)}
+                </span>
+                <div className="relative flex flex-1 items-center">
+                  {/* Drop cue position notch on scrubber track */}
+                  {durationSec > 0 && (
+                    <span
+                      className="pointer-events-none absolute top-1/2 z-20 h-3.5 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--md-drop)]"
+                      style={{
+                        left: `${clamp((dropMs / 1000 / durationSec) * 100, 0, 100)}%`,
+                      }}
+                      title={`Midnight Drop cue at ${formatDurationMs(dropMs)}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0.1, durationSec)}
+                    step={0.05}
+                    disabled={isArmed}
+                    value={clamp(playheadSec, 0, Math.max(0.1, durationSec))}
+                    onPointerDown={() => {
+                      isScrubbingRef.current = true;
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      handleScrubPreview(val, !isScrubbingRef.current);
+                    }}
+                    onPointerUp={(e) => {
+                      isScrubbingRef.current = false;
+                      handleScrubPreview(Number(e.currentTarget.value), true);
+                    }}
+                    onPointerCancel={() => {
+                      isScrubbingRef.current = false;
+                    }}
+                    aria-label="Playback position scrubber"
+                    className="studio-range relative z-10 w-full"
+                    style={{
+                      background:
+                        durationSec > 0
+                          ? `linear-gradient(to right, var(--md-accent) ${clamp(
+                              (playheadSec / durationSec) * 100,
+                              0,
+                              100
+                            )}%, var(--md-border-strong) ${clamp(
+                              (playheadSec / durationSec) * 100,
+                              0,
+                              100
+                            )}%)`
+                          : undefined,
+                    }}
+                  />
+                </div>
+                <span className="font-mono-tabular w-[68px] shrink-0 text-right text-[11px] text-[var(--md-text-muted)]">
+                  {formatDurationMs(song.durationMs, false)}
+                </span>
+              </div>
+
               {/* Waveform footer legend */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-border)] px-4 py-2 font-mono-tabular text-[10px] text-[var(--md-text-muted)] sm:px-5">
-                <span>Click waveform, drag DROP marker, or press Space to play/stop</span>
+                <span>Scrub slider to seek · Click waveform or drag DROP marker to set cue · Space plays/stops</span>
                 <span>
                   Zoom: {zoomPxPerSec === 0 ? 'Fit' : `${zoomPxPerSec} px/s`} · Track:{' '}
                   {formatDurationMs(song.durationMs)}

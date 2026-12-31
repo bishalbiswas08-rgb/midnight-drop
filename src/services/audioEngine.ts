@@ -32,6 +32,8 @@ class MidnightAudioEngine {
   private previewStartCtxTime = 0;
   private previewOffsetSec = 0;
   private previewPlaying = false;
+  private previewRunId = 0;
+  private previewAwaitingResume = false;
 
   // Subtle keepalive silent source to keep context alive while armed
   private keepaliveOsc: OscillatorNode | null = null;
@@ -123,7 +125,9 @@ class MidnightAudioEngine {
     this.volume = clamp(vol, 0, 1);
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.015);
+      const target = this.muted ? 0 : this.volume;
+      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -271,40 +275,76 @@ class MidnightAudioEngine {
     return this.ctx.currentTime >= this.scheduledStartCtxTime;
   }
 
-  /** Play a preview starting at `offsetSec` for optional `durationSec`. */
+  /** Play a preview starting at `offsetSec` for optional `durationSec`.
+   *  Handles suspended/interrupted AudioContexts cleanly before starting the source
+   *  so playback never silently stalls or freezes the playhead on first click.
+   */
   public playPreview(offsetSec: number, durationSec?: number): void {
     if (!this.buffer) return;
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
-    }
     this.stopPreview();
     if (!this.masterGain) return;
 
+    const myRun = ++this.previewRunId;
     const safeOffset = clamp(offsetSec, 0, Math.max(0, this.buffer.duration - 0.05));
-    const src = ctx.createBufferSource();
-    src.buffer = this.buffer;
-    src.connect(this.masterGain);
-    src.onended = () => {
-      if (this.previewSource === src) {
-        this.previewSource = null;
-        this.previewPlaying = false;
-      }
-    };
+    const safeDuration =
+      durationSec && durationSec > 0
+        ? Math.min(durationSec, Math.max(0.05, this.buffer.duration - safeOffset))
+        : undefined;
 
-    if (durationSec && durationSec > 0) {
-      src.start(0, safeOffset, Math.min(durationSec, this.buffer.duration - safeOffset));
-    } else {
-      src.start(0, safeOffset);
-    }
-
-    this.previewSource = src;
-    this.previewStartCtxTime = ctx.currentTime;
     this.previewOffsetSec = safeOffset;
     this.previewPlaying = true;
+
+    const startNode = () => {
+      if (myRun !== this.previewRunId || !this.buffer || !this.masterGain) return;
+      this.previewAwaitingResume = false;
+      // Ensure gain matches current volume/mute state directly
+      this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, ctx.currentTime);
+
+      const src = ctx.createBufferSource();
+      src.buffer = this.buffer;
+      src.connect(this.masterGain);
+      src.onended = () => {
+        if (this.previewSource === src && myRun === this.previewRunId) {
+          this.previewSource = null;
+          this.previewPlaying = false;
+          this.previewAwaitingResume = false;
+        }
+      };
+
+      if (safeDuration !== undefined) {
+        src.start(0, safeOffset, safeDuration);
+      } else {
+        src.start(0, safeOffset);
+      }
+
+      this.previewSource = src;
+      this.previewStartCtxTime = ctx.currentTime;
+    };
+
+    if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+      this.previewAwaitingResume = true;
+      // Invoke resume() synchronously inside the user gesture for Safari/iOS unlock
+      void ctx
+        .resume()
+        .then(() => {
+          startNode();
+        })
+        .catch(() => {
+          if (myRun === this.previewRunId) {
+            this.previewPlaying = false;
+            this.previewAwaitingResume = false;
+          }
+        });
+    } else {
+      startNode();
+    }
   }
 
   public stopPreview(): void {
+    this.previewRunId += 1;
+    this.previewAwaitingResume = false;
     if (this.previewSource) {
       try {
         this.previewSource.onended = null;
@@ -324,6 +364,7 @@ class MidnightAudioEngine {
 
   public getPreviewPositionSec(): number {
     if (!this.previewPlaying || !this.ctx) return 0;
+    if (this.previewAwaitingResume) return this.previewOffsetSec;
     return this.previewOffsetSec + Math.max(0, this.ctx.currentTime - this.previewStartCtxTime);
   }
 

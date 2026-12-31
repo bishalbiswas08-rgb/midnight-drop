@@ -967,6 +967,18 @@ export function App() {
     [handleStartTest]
   );
 
+  const handleChangeVolume = useCallback(
+    (v: number) => {
+      setVolume(v);
+      if (v > 0 && muted) setMuted(false);
+    },
+    [muted]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((m) => !m);
+  }, []);
+
   return (
     <div className="relative min-h-screen bg-[var(--md-bg)] text-[var(--md-text)]">
       <a href="#main-content" className="skip-link">
@@ -1038,6 +1050,10 @@ export function App() {
             onReanalyze={handleReanalyze}
             isArmed={isArmed}
             resolvedTheme={resolvedTheme}
+            volume={volume}
+            muted={muted}
+            onChangeVolume={handleChangeVolume}
+            onToggleMute={handleToggleMute}
             onRequestSong={handleRequestSong}
             onTryDemo={() => void handleTryDemo()}
           />
