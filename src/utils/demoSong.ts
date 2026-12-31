@@ -73,27 +73,19 @@ function createNoiseBuffer(ctx: BaseAudioContext, seconds: number): AudioBuffer 
 
 export function createDemoArtworkDataUrl(): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-    <defs>
-      <radialGradient id="g1" cx="25%" cy="22%" r="75%">
-        <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.9"/>
-        <stop offset="48%" stop-color="#8B5CF6" stop-opacity="0.85"/>
-        <stop offset="100%" stop-color="#050508" stop-opacity="1"/>
-      </radialGradient>
-      <radialGradient id="g2" cx="80%" cy="78%" r="60%">
-        <stop offset="0%" stop-color="#FF2D95" stop-opacity="0.88"/>
-        <stop offset="60%" stop-color="#8B5CF6" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#050508" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
-    <rect width="512" height="512" fill="#050508"/>
-    <rect width="512" height="512" fill="url(#g1)"/>
-    <rect width="512" height="512" fill="url(#g2)"/>
-    <circle cx="256" cy="242" r="118" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>
-    <circle cx="256" cy="242" r="90" fill="none" stroke="#00E5FF" stroke-opacity="0.72" stroke-width="5"/>
-    <circle cx="256" cy="242" r="56" fill="#050508" fill-opacity="0.58" stroke="#FF2D95" stroke-opacity="0.8" stroke-width="3"/>
-    <path d="M256 172 L256 242 L302 268" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="256" y="422" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-weight="700" font-size="30" letter-spacing="6">MIDNIGHT PULSE</text>
-    <text x="256" y="454" text-anchor="middle" fill="#00E5FF" font-family="monospace" font-size="16" letter-spacing="4">ORIGINAL DEMO · 120 BPM</text>
+    <rect width="512" height="512" fill="#101216"/>
+    <circle cx="256" cy="236" r="154" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5"/>
+    <circle cx="256" cy="236" r="118" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <circle cx="256" cy="236" r="82" fill="#16191F" stroke="#E5B96F" stroke-opacity="0.6" stroke-width="2"/>
+    <path d="M256 118 L256 138" stroke="#FF5A47" stroke-width="5" stroke-linecap="round"/>
+    <path d="M174 236 L208 236" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3" stroke-linecap="round"/>
+    <path d="M304 236 L338 236" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3" stroke-linecap="round"/>
+    <rect x="234" y="220" width="8" height="32" rx="4" fill="#F3F4F6" fill-opacity="0.45"/>
+    <rect x="251" y="192" width="10" height="88" rx="5" fill="#F3F4F6"/>
+    <rect x="270" y="212" width="8" height="48" rx="4" fill="#F3F4F6" fill-opacity="0.65"/>
+    <circle cx="256" cy="176" r="6" fill="#FF5A47"/>
+    <text x="256" y="426" text-anchor="middle" fill="#F3F4F6" font-family="system-ui, sans-serif" font-weight="700" font-size="26" letter-spacing="5">MIDNIGHT PULSE</text>
+    <text x="256" y="458" text-anchor="middle" fill="#E5B96F" font-family="monospace" font-size="14" letter-spacing="4">ORIGINAL DEMO · 120 BPM</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

@@ -5,12 +5,11 @@ import {
   FlaskConical,
   RefreshCw,
   SlidersHorizontal,
-  Info,
+  ChevronDown,
+  ChevronUp,
   CheckCircle2,
   AlertTriangle,
   Sparkles,
-  ArrowRight,
-  Clock,
 } from 'lucide-react';
 import type {
   AudioLatencyInfo,
@@ -89,145 +88,151 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
   }, [allTimezones, tzFilter]);
 
   const offsetLabel = useMemo(
-    () => getTimezoneOffsetLabel(targetEpochMs, timezone),
-    [targetEpochMs, timezone]
+    () => getTimezoneOffsetLabel(targetEpochMs || nowMs, timezone),
+    [targetEpochMs, nowMs, timezone]
   );
 
   const isStartInPast = isTargetValid && playbackStartEpochMs <= nowMs && targetEpochMs > nowMs;
+  const isDifferentZone = timezone !== localTimezone;
 
   return (
-    <section id="step-sync" className="scroll-mt-32 px-4 py-8 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-5xl">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <section id="step-sync" className="scroll-mt-24 px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <span className="font-mono-tabular text-xs font-semibold uppercase tracking-[0.2em] text-[#8B5CF6]">
-              Step 3 — Synchronize with Midnight
-            </span>
-            <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Target time, latency &amp; clock sync
+            <p className="section-kicker">03 — Event &amp; Timing Desk</p>
+            <h2 className="font-display mt-1 text-2xl font-bold tracking-[-0.025em] text-[var(--md-text)] sm:text-[1.75rem]">
+              Target time, clock sync &amp; latency
             </h2>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 font-mono-tabular text-[11px] text-white/65">
-            <Globe2 className="h-3.5 w-3.5 text-[#00E5FF]" />
+          <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--md-text-muted)]">
+            <Globe2 className="h-3.5 w-3.5 text-[var(--md-accent)]" />
             {timezone} ({offsetLabel})
           </span>
         </div>
 
-        <div className="glass-panel rounded-3xl p-5 sm:p-7">
-          {/* Mode selector */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {[
-              {
-                id: 'new-year' as TargetMode,
-                title: "New Year's Midnight",
-                desc: 'Auto-targets Jan 1, 12:00:00 AM',
-                icon: Sparkles,
-              },
-              {
-                id: 'custom-event' as TargetMode,
-                title: 'Custom Event',
-                desc: 'Birthdays, parties & anniversaries',
-                icon: CalendarClock,
-              },
-              {
-                id: 'test' as TargetMode,
-                title: 'Quick Test Mode',
-                desc: 'Simulate midnight in 15–60s',
-                icon: FlaskConical,
-              },
-            ].map((m) => {
-              const Icon = m.icon;
-              const active = targetMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeTargetMode(m.id)}
-                  className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all ${
-                    active
-                      ? 'border-[#00E5FF]/55 bg-[#00E5FF]/12 text-white shadow-[0_0_24px_rgba(0,229,255,0.14)]'
-                      : 'border-white/[0.08] bg-white/[0.02] text-white/65 hover:border-white/20 hover:text-white'
-                  }`}
-                >
-                  <div
-                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                      active ? 'bg-[#00E5FF] text-[#050508]' : 'bg-white/[0.06] text-white/70'
+        <div className="md-panel overflow-hidden">
+          {/* Top segmented mode switcher */}
+          <div className="border-b border-[var(--md-border)] bg-[var(--md-surface-well)] p-2">
+            <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+              {[
+                {
+                  id: 'new-year' as TargetMode,
+                  title: "New Year's Day",
+                  desc: 'Jan 1, 00:00:00.000',
+                  icon: Sparkles,
+                },
+                {
+                  id: 'custom-event' as TargetMode,
+                  title: 'Custom Event',
+                  desc: 'Birthday, party or launch',
+                  icon: CalendarClock,
+                },
+                {
+                  id: 'test' as TargetMode,
+                  title: 'Quick Test Run',
+                  desc: 'Simulate in 15–60 seconds',
+                  icon: FlaskConical,
+                },
+              ].map((m) => {
+                const Icon = m.icon;
+                const active = targetMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeTargetMode(m.id)}
+                    className={`flex items-center gap-3 rounded-[7px] px-3.5 py-2.5 text-left transition-colors ${
+                      active
+                        ? 'border border-[var(--md-border-strong)] bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs'
+                        : 'border border-transparent text-[var(--md-text-secondary)] hover:bg-[var(--md-hover-surface)] hover:text-[var(--md-text)]'
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-display text-sm font-bold">{m.title}</p>
-                    <p className="mt-0.5 text-[11px] text-white/55">{m.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-[var(--md-accent)]' : 'text-[var(--md-text-muted)]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold leading-tight">{m.title}</p>
+                      <p className="mt-0.5 truncate font-mono-tabular text-[10px] text-[var(--md-text-muted)]">
+                        {m.desc}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Mode-specific controls */}
-          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {/* Left: Target & Timezone */}
-            <div className="space-y-4 rounded-2xl border border-white/[0.07] bg-black/25 p-4 sm:p-5">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-bold text-white">Target Settings</h3>
-                {timezone !== localTimezone && (
+          {/* Main 2-column grid: Event Controls | Timing Ledger */}
+          <div className="grid grid-cols-1 divide-y divide-[var(--md-border)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            {/* Left: Target configuration */}
+            <div className="space-y-4 p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-[var(--md-text)]">
+                  Event Configuration
+                </h3>
+                {isDifferentZone && targetMode !== 'test' && (
                   <button
                     type="button"
                     onClick={() => onChangeTimezone(localTimezone)}
-                    className="text-[11px] font-medium text-[#00E5FF] hover:underline"
+                    className="font-mono-tabular text-[11px] font-medium text-[var(--md-accent)] hover:underline"
                   >
-                    Use local ({localTimezone})
+                    Reset to local
                   </button>
                 )}
               </div>
 
               {targetMode === 'test' ? (
                 <div className="space-y-3">
-                  <p className="text-xs leading-relaxed text-white/65">
-                    Pick a simulated midnight countdown. Midnight Drop automatically starts your song
-                    at the exact right offset so your drop lands right at <strong className="text-white">00:00.000</strong>.
+                  <p className="text-xs leading-relaxed text-[var(--md-text-secondary)]">
+                    Launch a simulated midnight countdown to verify your cue point, audio latency,
+                    and fullscreen fireworks sequence right now.
                   </p>
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2">
                     {([15, 30, 60] as const).map((sec) => (
                       <button
                         key={sec}
                         type="button"
                         disabled={!hasSong}
                         onClick={() => onStartQuickTest(sec)}
-                        className="rounded-xl border border-[#FF2D95]/40 bg-[#FF2D95]/14 py-3 font-mono-tabular text-sm font-bold text-white transition-all hover:border-[#FF2D95] hover:bg-[#FF2D95]/28 disabled:opacity-40"
+                        className="md-btn md-btn-secondary font-mono-tabular h-11 text-sm font-semibold hover:border-[var(--md-drop-border)] hover:text-[var(--md-drop)]"
                       >
-                        {sec}s Test
+                        {sec}s
                       </button>
                     ))}
                   </div>
                   {!hasSong && (
-                    <p className="text-[11px] text-amber-300/85">
-                      Upload a song or click &ldquo;Try a Demo&rdquo; above to launch a live test.
+                    <p className="text-[11px] text-[var(--md-warning)]">
+                      Load a song or demo track above to run a live test.
                     </p>
                   )}
                 </div>
               ) : (
                 <>
-                  <div>
-                    <label htmlFor="tz-select" className="mb-1.5 block text-xs font-medium text-white/65">
-                      Timezone
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="tz-select"
+                      className="block font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-muted)]"
+                    >
+                      Event Timezone
                     </label>
                     <input
                       type="text"
                       aria-label="Filter timezones"
                       value={tzFilter}
                       onChange={(e) => setTzFilter(e.target.value)}
-                      placeholder="Filter timezones (e.g. Tokyo, New_York, Kolkata)..."
-                      className="mb-2 w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white placeholder-white/35 outline-none focus:border-[#00E5FF]/55"
+                      placeholder="Filter timezones (e.g. Tokyo, London, New_York)…"
+                      className="md-input h-9 w-full px-3 text-xs"
                     />
                     <select
                       id="tz-select"
                       value={timezone}
                       onChange={(e) => onChangeTimezone(e.target.value)}
-                      className="w-full rounded-xl border border-white/12 bg-[#0d0d16] px-3 py-2.5 text-xs text-white outline-none focus:border-[#00E5FF]/55"
+                      className="md-input h-9 w-full px-3 text-xs"
                     >
                       {!filteredTimezones.includes(timezone) && (
                         <option value={timezone}>{timezone}</option>
@@ -245,9 +250,9 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                       <div>
                         <label
                           htmlFor="event-title"
-                          className="mb-1.5 block text-xs font-medium text-white/65"
+                          className="mb-1.5 block font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-muted)]"
                         >
-                          Celebration Headline
+                          Event Title
                         </label>
                         <input
                           id="event-title"
@@ -255,14 +260,14 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                           value={customEventTitle}
                           maxLength={60}
                           onChange={(e) => onChangeCustomEventTitle(e.target.value)}
-                          placeholder="HAPPY BIRTHDAY!"
-                          className="w-full rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-white placeholder-white/35 outline-none focus:border-[#00E5FF]/55"
+                          placeholder="HAPPY BIRTHDAY"
+                          className="md-input h-9 w-full px-3 text-xs"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor="event-datetime"
-                          className="mb-1.5 block text-xs font-medium text-white/65"
+                          className="mb-1.5 block font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-muted)]"
                         >
                           Target Date &amp; Time ({timezone})
                         </label>
@@ -272,17 +277,17 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                           step="1"
                           value={customEventDateTimeLocal}
                           aria-invalid={!isTargetValid}
-                          aria-describedby={!isTargetValid ? 'event-datetime-error' : undefined}
+                          aria-describedby={!isTargetValid || targetValidationError ? 'event-datetime-error' : undefined}
                           onChange={(e) => onChangeCustomEventDateTimeLocal(e.target.value)}
-                          className={`w-full rounded-xl border bg-[#0d0d16] px-3 py-2.5 font-mono-tabular text-xs text-white outline-none focus:border-[#00E5FF]/55 ${
-                            !isTargetValid ? 'border-red-400/60' : 'border-white/12'
+                          className={`md-input font-mono-tabular h-9 w-full px-3 text-xs ${
+                            !isTargetValid ? 'border-[var(--md-error)]' : ''
                           }`}
                         />
                         {targetValidationError && (
                           <p
                             id="event-datetime-error"
                             role="alert"
-                            className="mt-1.5 text-[11px] text-red-300"
+                            className="mt-1.5 text-xs font-medium text-[var(--md-error)]"
                           >
                             {targetValidationError}
                           </p>
@@ -290,65 +295,84 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                       </div>
                     </div>
                   )}
+
+                  {isDifferentZone && isTargetValid && (
+                    <div className="md-well grid grid-cols-2 gap-3 p-3 font-mono-tabular text-[11px]">
+                      <div>
+                        <p className="text-[10px] uppercase tracking-[0.1em] text-[var(--md-text-muted)]">
+                          Event ({timezone})
+                        </p>
+                        <p className="mt-0.5 font-semibold text-[var(--md-text)]">
+                          {formatDateTimeInZone(targetEpochMs, timezone, { includeSeconds: true })}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-[0.1em] text-[var(--md-text-muted)]">
+                          Your Local ({localTimezone})
+                        </p>
+                        <p className="mt-0.5 font-semibold text-[var(--md-text-secondary)]">
+                          {formatDateTimeInZone(targetEpochMs, localTimezone, { includeSeconds: true })}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
 
-            {/* Right: Calculated formula readout */}
-            <div className="flex flex-col justify-between rounded-2xl border border-[#8B5CF6]/28 bg-gradient-to-br from-[#8B5CF6]/[0.1] via-[#090913]/80 to-[#00E5FF]/[0.07] p-4 sm:p-5">
+            {/* Right: Monospace Timing Accounting Ledger */}
+            <div className="flex flex-col justify-between p-5 sm:p-6">
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF]">
-                    Exact Sync Calculation
-                  </span>
+                  <h3 className="font-display text-sm font-bold text-[var(--md-text)]">
+                    Sync Schedule Ledger
+                  </h3>
                   {isStartInPast && (
-                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      Start Passed
+                    <span className="rounded-[4px] border border-[var(--md-warning-border)] bg-[var(--md-warning-soft)] px-2 py-0.5 font-mono-tabular text-[10px] font-semibold uppercase text-[var(--md-warning)]">
+                      Start passed
                     </span>
                   )}
                 </div>
 
-                <div className="mt-4 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-white/55">Target ({targetLabel})</span>
-                    <span className="font-mono-tabular text-right font-semibold text-white">
+                <dl className="mt-4 space-y-2.5 font-mono-tabular text-xs">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[var(--md-text-secondary)]">Target ({targetLabel})</dt>
+                    <dd className="text-right font-semibold text-[var(--md-gold)]">
                       {isTargetValid
                         ? formatDateTimeInZone(targetEpochMs, timezone, { includeMs: true })
-                        : 'Invalid date/time'}
-                    </span>
+                        : '—'}
+                    </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-white/55">− Selected Beat Drop</span>
-                    <span className="font-mono-tabular font-semibold text-[#FF2D95]">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[var(--md-text-secondary)]">− Cue point offset</dt>
+                    <dd className="font-semibold text-[var(--md-drop)]">
                       −{formatDurationMs(dropTimestampMs)}
-                    </span>
+                    </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-white/55">
-                      − Latency Comp. ({latencyInfo.mode === 'manual-only' ? 'Manual' : 'Auto+Man'})
-                    </span>
-                    <span className="font-mono-tabular font-semibold text-[#00E5FF]">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[var(--md-text-secondary)]">
+                      − Latency comp. ({latencyInfo.mode === 'manual-only' ? 'Manual' : 'Auto + Man'})
+                    </dt>
+                    <dd className="font-semibold text-[var(--md-accent)]">
                       −{latencyInfo.effectiveTotalMs.toFixed(1)} ms
-                    </span>
+                    </dd>
                   </div>
-                </div>
+                </dl>
               </div>
 
-              <div className="mt-5 rounded-xl border border-white/12 bg-black/45 p-3.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-white/55">
-                  <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />
-                  <span>Calculated Playback Start Time</span>
-                </div>
-                <p className="font-mono-tabular mt-1.5 text-base font-bold text-white sm:text-lg">
+              <div className="md-well mt-5 px-4 py-3.5">
+                <p className="font-mono-tabular text-[10px] uppercase tracking-[0.14em] text-[var(--md-text-muted)]">
+                  Scheduled Playback Start
+                </p>
+                <p className="font-mono-tabular mt-1 text-base font-bold text-[var(--md-text)] sm:text-lg">
                   {isTargetValid
                     ? formatDateTimeInZone(playbackStartEpochMs, timezone, { includeMs: true })
-                    : 'Set a valid target time'}
+                    : 'Set a valid target date & time'}
                 </p>
                 {isTargetValid && (
-                  <p className="mt-1 flex items-center gap-1 text-[11px] text-white/45">
-                    <span>Drop lands right at</span>
-                    <ArrowRight className="h-3 w-3 text-[#FF2D95]" />
-                    <span className="font-mono-tabular text-[#ffd1e8]">
+                  <p className="mt-1 font-mono-tabular text-[11px] text-[var(--md-text-secondary)]">
+                    Cue hits target at{' '}
+                    <span className="text-[var(--md-gold)]">
                       {formatDateTimeInZone(targetEpochMs, timezone, { includeDate: false, includeMs: true })}
                     </span>
                   </p>
@@ -357,104 +381,103 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
             </div>
           </div>
 
-          {/* Bottom row: Clock Sync + Audio Latency Calibration */}
-          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Bottom utility row: Clock Sync | Output Latency */}
+          <div className="grid grid-cols-1 divide-y divide-[var(--md-border)] border-t border-[var(--md-border)] bg-[var(--md-surface-well)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
             {/* Clock Sync */}
-            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
+            <div className="p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-sm font-bold text-white">Clock Synchronization</h3>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    Probes <code className="font-mono text-white/75">/api/time</code> with 5 NTP-style samples and falls back cleanly to local clock.
+                  <h3 className="font-display text-sm font-bold text-[var(--md-text)]">
+                    Clock Reference
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--md-text-secondary)]">
+                    5-sample probe against <code className="font-mono">/api/time</code> with local fallback.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onSyncClock}
                   disabled={clockSync.status === 'syncing'}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3 py-2 text-[11px] font-semibold text-[#c5f8ff] transition-colors hover:bg-[#00E5FF]/20 disabled:opacity-50"
+                  className="md-btn md-btn-secondary h-8 shrink-0 px-3 text-xs"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${clockSync.status === 'syncing' ? 'animate-spin' : ''}`}
-                  />
-                  <span>{clockSync.status === 'syncing' ? 'Syncing...' : 'Sync Clock'}</span>
+                  <RefreshCw className={`h-3.5 w-3.5 ${clockSync.status === 'syncing' ? 'animate-spin' : ''}`} />
+                  <span>{clockSync.status === 'syncing' ? 'Syncing…' : 'Sync'}</span>
                 </button>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl bg-black/30 px-3.5 py-2.5 text-[11px]">
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular text-[11px]">
                 {clockSync.status === 'synced' ? (
                   <>
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--md-success)]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Server Synced
+                      Synced
                     </span>
-                    <span className="font-mono-tabular text-white/70">
-                      Offset: {clockSync.offsetMs >= 0 ? '+' : ''}
+                    <span className="text-[var(--md-text-secondary)]">
+                      Offset {clockSync.offsetMs >= 0 ? '+' : ''}
                       {clockSync.offsetMs.toFixed(1)} ms
                     </span>
-                    <span className="font-mono-tabular text-white/60">
-                      Bound: ±{clockSync.uncertaintyMs?.toFixed(1)} ms (RTT {clockSync.rttMs?.toFixed(1)} ms)
+                    <span className="text-[var(--md-text-muted)]">
+                      ±{clockSync.uncertaintyMs?.toFixed(1)} ms · RTT {clockSync.rttMs?.toFixed(1)} ms
                     </span>
                   </>
                 ) : clockSync.status === 'fallback' ? (
-                  <span className="inline-flex items-center gap-1.5 text-amber-300">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--md-warning)]">
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    Fallback: Local device clock ({clockSync.error})
+                    Using local device clock ({clockSync.error})
                   </span>
                 ) : (
-                  <span className="text-white/60">
-                    Using local device clock · Click &ldquo;Sync Clock&rdquo; to measure server offset
+                  <span className="text-[var(--md-text-muted)]">
+                    Local device clock active · Run Sync to check offset
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Audio Output Latency Calibration */}
-            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
+            {/* Output Latency */}
+            <div className="p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-sm font-bold text-white">
-                    Audio Latency Compensation
+                  <h3 className="font-display text-sm font-bold text-[var(--md-text)]">
+                    Audio Output Latency
                   </h3>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    Browser report:{' '}
+                  <p className="mt-0.5 font-mono-tabular text-[11px] text-[var(--md-text-secondary)]">
                     {latencyInfo.isOutputLatencySupported
-                      ? `${latencyInfo.reportedOutputLatencyMs.toFixed(1)} ms output + ${latencyInfo.reportedBaseLatencyMs.toFixed(1)} ms base`
-                      : `base ${latencyInfo.reportedBaseLatencyMs.toFixed(1)} ms (outputLatency unavailable)`}
+                      ? `Browser reports ${latencyInfo.reportedOutputLatencyMs.toFixed(1)} ms output + ${latencyInfo.reportedBaseLatencyMs.toFixed(1)} ms base`
+                      : `Base ${latencyInfo.reportedBaseLatencyMs.toFixed(1)} ms (outputLatency unsupported here)`}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenCalibration}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#8B5CF6]/40 bg-[#8B5CF6]/15 px-3 py-2 text-[11px] font-semibold text-[#e6dcff] transition-colors hover:bg-[#8B5CF6]/25"
+                  className="md-btn md-btn-secondary h-8 shrink-0 px-3 text-xs"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--md-accent)]" />
                   <span>Calibrate</span>
                 </button>
               </div>
 
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <div className="flex rounded-lg border border-white/10 bg-black/35 p-0.5 text-[10px] font-semibold">
+                <div className="flex rounded-[6px] border border-[var(--md-border)] bg-[var(--md-surface)] p-0.5 text-[10px] font-semibold">
                   <button
                     type="button"
                     aria-pressed={latencyInfo.mode === 'auto-plus-manual'}
                     onClick={() => onChangeLatencyMode('auto-plus-manual')}
-                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                    className={`rounded-[4px] px-2 py-1 transition-colors ${
                       latencyInfo.mode === 'auto-plus-manual'
-                        ? 'bg-[#00E5FF] text-[#050508]'
-                        : 'text-white/55 hover:text-white'
+                        ? 'bg-[var(--md-text)] text-[var(--md-text-inverse)]'
+                        : 'text-[var(--md-text-muted)] hover:text-[var(--md-text)]'
                     }`}
                   >
-                    Auto+Manual
+                    Auto + Manual
                   </button>
                   <button
                     type="button"
                     aria-pressed={latencyInfo.mode === 'manual-only'}
                     onClick={() => onChangeLatencyMode('manual-only')}
-                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                    className={`rounded-[4px] px-2 py-1 transition-colors ${
                       latencyInfo.mode === 'manual-only'
-                        ? 'bg-[#FF2D95] text-white'
-                        : 'text-white/55 hover:text-white'
+                        ? 'bg-[var(--md-text)] text-[var(--md-text-inverse)]'
+                        : 'text-[var(--md-text-muted)] hover:text-[var(--md-text)]'
                     }`}
                   >
                     Manual Total
@@ -469,7 +492,7 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                     step={5}
                     value={Math.min(1000, latencyInfo.manualLatencyMs)}
                     onChange={(e) => onChangeManualLatencyMs(Number(e.target.value))}
-                    className="neon-range flex-1"
+                    className="studio-range flex-1"
                     aria-label="Manual latency offset in milliseconds"
                   />
                   <div className="flex items-center gap-1">
@@ -484,69 +507,65 @@ export const SyncSettingsSection = memo(function SyncSettingsSection({
                         const v = Number(e.target.value);
                         if (Number.isFinite(v)) onChangeManualLatencyMs(Math.round(v));
                       }}
-                      className="font-mono-tabular w-16 rounded-lg border border-white/12 bg-black/45 px-1.5 py-1 text-right text-xs font-semibold text-white outline-none focus:border-[#00E5FF]"
+                      className="md-input font-mono-tabular h-7 w-16 px-1.5 text-right text-xs font-semibold"
                     />
-                    <span className="font-mono-tabular text-[11px] text-white/50">ms</span>
+                    <span className="font-mono-tabular text-[11px] text-[var(--md-text-muted)]">ms</span>
                   </div>
                 </div>
               </div>
-              <p className="mt-2 text-[11px] text-white/45">
-                Applied once (never double-counted):{' '}
-                <strong className="font-mono-tabular text-white/80">
+              <p className="mt-2 font-mono-tabular text-[10px] text-[var(--md-text-muted)]">
+                Applied once (no double-counting):{' '}
+                <strong className="text-[var(--md-text)]">
                   −{latencyInfo.effectiveTotalMs.toFixed(1)} ms
                 </strong>
               </p>
             </div>
           </div>
 
-          {/* Honest limitations disclosure */}
-          <div className="mt-4">
+          {/* Honest hardware limitations disclosure */}
+          <div className="border-t border-[var(--md-border)] px-5 py-3">
             <button
               type="button"
               aria-expanded={showLimits}
               aria-controls="accuracy-limits-panel"
               onClick={() => setShowLimits((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-white/55 transition-colors hover:text-[#00E5FF]"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--md-text-secondary)] transition-colors hover:text-[var(--md-text)]"
             >
-              <Info className="h-3.5 w-3.5" />
-              <span>
-                {showLimits
-                  ? 'Hide accuracy & hardware limitations'
-                  : 'What browser & hardware limits affect accuracy?'}
-              </span>
+              {showLimits ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>Hardware &amp; browser timing limitations</span>
             </button>
 
             {showLimits && (
               <div
                 id="accuracy-limits-panel"
-                className="mt-2.5 grid grid-cols-1 gap-2 rounded-2xl border border-white/[0.08] bg-black/30 p-4 text-[11px] leading-relaxed text-white/65 sm:grid-cols-2"
+                className="mt-3 grid grid-cols-1 gap-3 border-t border-[var(--md-border)] pt-3 text-xs leading-relaxed text-[var(--md-text-secondary)] sm:grid-cols-2"
               >
                 <div>
-                  <p className="font-semibold text-white/90">Bluetooth &amp; Wireless Speakers</p>
-                  <p className="mt-0.5">
-                    SBC/AAC/aptX codecs add 40–220 ms of buffering that browsers frequently cannot detect.
-                    Test your setup with Test Mode before midnight.
+                  <p className="font-semibold text-[var(--md-text)]">Bluetooth &amp; wireless buffering</p>
+                  <p className="mt-0.5 text-[11px]">
+                    SBC/AAC/aptX codecs commonly add 40–220 ms that browsers cannot inspect. Run
+                    Calibrate and a 15s Test before midnight.
                   </p>
                 </div>
                 <div>
-                  <p className="font-semibold text-white/90">Mobile Sleep &amp; Background Tabs</p>
-                  <p className="mt-0.5">
-                    Locking your phone or switching tabs can suspend Web Audio. We request Screen Wake Lock,
-                    but keep the page visible and plugged in for reliability.
+                  <p className="font-semibold text-[var(--md-text)]">Background tabs &amp; mobile sleep</p>
+                  <p className="mt-0.5 text-[11px]">
+                    Lock screens and background tabs suspend Web Audio. We request Screen Wake Lock,
+                    but keep the page visible and plugged in.
                   </p>
                 </div>
                 <div>
-                  <p className="font-semibold text-white/90">Device Clock &amp; Drift</p>
-                  <p className="mt-0.5">
-                    System clocks can differ from UTC by hundreds of ms to several seconds. Server sync
-                    displays its real measured RTT uncertainty — never fake precision.
+                  <p className="font-semibold text-[var(--md-text)]">Device clock drift</p>
+                  <p className="mt-0.5 text-[11px]">
+                    OS quartz clocks can drift by hundreds of milliseconds or several seconds. Server
+                    sync shows measured RTT uncertainty instead of claiming atomic accuracy.
                   </p>
                 </div>
                 <div>
-                  <p className="font-semibold text-white/90">Server Time Reference</p>
-                  <p className="mt-0.5">
-                    When run locally via Vite or <code className="font-mono">node server.mjs</code>,{' '}
-                    <code className="font-mono">/api/time</code> reflects the host machine clock. Deploy behind an NTP-synced server for multi-device parties.
+                  <p className="font-semibold text-[var(--md-text)]">Scheduling vs acoustic output</p>
+                  <p className="mt-0.5 text-[11px]">
+                    Web Audio schedules buffer starts on the hardware audio clock, while final room
+                    timing depends on DAC, amp, speaker codec, and host clock accuracy.
                   </p>
                 </div>
               </div>

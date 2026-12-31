@@ -1,4 +1,4 @@
-import { Check, Disc3, Waves, Clock3, ShieldCheck, PartyPopper } from 'lucide-react';
+import { Check } from 'lucide-react';
 
 interface StepIndicatorProps {
   hasSong: boolean;
@@ -8,6 +8,7 @@ interface StepIndicatorProps {
   onJumpTo: (sectionId: string) => void;
 }
 
+/** Compact mobile/tablet stage strip (desktop stages live directly inside the floating dock). */
 export function StepIndicator({
   hasSong,
   hasDrop,
@@ -16,59 +17,50 @@ export function StepIndicator({
   onJumpTo,
 }: StepIndicatorProps) {
   const steps = [
-    { id: 'step-upload', num: 1, label: 'Upload Song', icon: Disc3, done: hasSong },
-    { id: 'step-drop', num: 2, label: 'Find Drop', icon: Waves, done: hasSong && hasDrop },
-    { id: 'step-sync', num: 3, label: 'Synchronize', icon: Clock3, done: hasSong && hasDrop },
-    { id: 'step-arm', num: 4, label: 'Arm Countdown', icon: ShieldCheck, done: isArmed || isCelebrating },
-    { id: 'step-arm', num: 5, label: 'Celebrate', icon: PartyPopper, done: isCelebrating },
+    { id: 'step-upload', num: '01', label: 'Track', done: hasSong },
+    { id: 'step-drop', num: '02', label: 'Drop', done: hasSong && hasDrop },
+    { id: 'step-sync', num: '03', label: 'Sync', done: hasSong && hasDrop },
+    { id: 'step-arm', num: '04', label: isArmed ? 'Armed' : 'Arm', done: isArmed || isCelebrating },
   ];
 
-  const activeIdx = isCelebrating
-    ? 4
-    : isArmed
-      ? 3
-      : hasSong && hasDrop
-        ? 2
-        : hasSong
-          ? 1
-          : 0;
+  const activeIdx = isCelebrating ? 3 : isArmed ? 3 : hasSong && hasDrop ? 2 : hasSong ? 1 : 0;
 
   return (
     <nav
       aria-label="Setup steps"
-      className="sticky top-16 z-30 border-b border-white/[0.05] bg-[#050508]/70 backdrop-blur-lg"
+      className="px-3 pt-4 sm:px-6 lg:hidden"
     >
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:gap-2 sm:px-6 sm:py-2.5 [&::-webkit-scrollbar]:hidden">
+      <div className="mx-auto grid max-w-6xl grid-cols-4 gap-1 rounded-[8px] border border-[var(--md-border)] bg-[var(--md-surface)] p-1">
         {steps.map((step, i) => {
-          const Icon = step.icon;
           const isCurrent = i === activeIdx;
           return (
             <button
-              key={step.num}
+              key={step.id}
               type="button"
               onClick={() => onJumpTo(step.id)}
               aria-current={isCurrent ? 'step' : undefined}
-              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs ${
+              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-[6px] px-2 text-xs font-medium transition-colors ${
                 isCurrent
-                  ? 'border-[#00E5FF]/50 bg-[#00E5FF]/12 text-white shadow-[0_0_16px_rgba(0,229,255,0.2)]'
-                  : step.done
-                    ? 'border-[#8B5CF6]/35 bg-[#8B5CF6]/10 text-[#e4d9ff] hover:bg-[#8B5CF6]/20'
-                    : 'border-white/[0.07] bg-white/[0.02] text-white/50 hover:border-white/20 hover:text-white/80'
+                  ? 'bg-[var(--md-surface-elevated)] text-[var(--md-text)] shadow-xs'
+                  : 'text-[var(--md-text-muted)] hover:text-[var(--md-text)]'
               }`}
             >
-              <span
-                className={`flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10px] font-bold ${
-                  step.done && !isCurrent
-                    ? 'bg-[#8B5CF6] text-white'
-                    : isCurrent
-                      ? 'bg-[#00E5FF] text-[#050508]'
-                      : 'bg-white/10 text-white/60'
-                }`}
-              >
-                {step.done && !isCurrent ? <Check className="h-2.5 w-2.5" /> : step.num}
-              </span>
-              <Icon className="hidden h-3.5 w-3.5 opacity-80 md:block" />
-              <span>{step.label}</span>
+              {step.done && !isCurrent ? (
+                <Check className="h-3 w-3 shrink-0 text-[var(--md-accent)]" />
+              ) : (
+                <span
+                  className={`font-mono-tabular text-[10px] ${
+                    isCurrent && isArmed
+                      ? 'text-[var(--md-drop)]'
+                      : isCurrent
+                        ? 'text-[var(--md-accent)]'
+                        : 'text-[var(--md-text-muted)]'
+                  }`}
+                >
+                  {step.num}
+                </span>
+              )}
+              <span className="truncate">{step.label}</span>
             </button>
           );
         })}

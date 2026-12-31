@@ -4,18 +4,19 @@ import RegionsPlugin, { type Region } from 'wavesurfer.js/plugins/regions';
 import {
   Play,
   Square,
-  Sparkles,
   Flag,
   ZoomIn,
   ZoomOut,
   Maximize,
-  Target,
   Check,
   Loader2,
   RotateCcw,
   Volume2,
+  Undo2,
+  AudioWaveform,
 } from 'lucide-react';
 import type { AudioAnalysisResult, BeatDropCandidate, SongMetadata } from '../types/midnight';
+import type { ResolvedTheme } from '../hooks/useTheme';
 import { audioEngine } from '../services/audioEngine';
 import { clamp, formatDurationMs, parseTimestampMs } from '../utils/time';
 
@@ -30,11 +31,12 @@ interface WaveformDropSectionProps {
   onChangeDropMs: (ms: number) => void;
   onReanalyze: () => void;
   isArmed: boolean;
+  resolvedTheme: ResolvedTheme;
   onRequestSong: () => void;
   onTryDemo: () => void;
 }
 
-/** Downsample an AudioBuffer into compact peak arrays so WaveSurfer renders instantaneously. */
+/** Downsample an AudioBuffer into compact peak arrays for instant WaveSurfer rendering. */
 function computePeaks(buffer: AudioBuffer, maxSamples = 6000): Float32Array[] {
   const ch0 = buffer.getChannelData(0);
   const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
@@ -57,24 +59,73 @@ function computePeaks(buffer: AudioBuffer, maxSamples = 6000): Float32Array[] {
   return [peaks];
 }
 
-function makeMarkerLabel(text: string, color: string, primary = false): HTMLElement {
+interface WavePalette {
+  base: string;
+  progress: string;
+  cursor: string;
+  windowBg: string;
+  drop: string;
+  accent: string;
+  surface: string;
+  text: string;
+  border: string;
+}
+
+// Deterministic theme palettes avoid child-before-parent useEffect race when toggling themes.
+const WAVE_PALETTES: Record<ResolvedTheme, WavePalette> = {
+  dark: {
+    base: 'rgba(180, 188, 200, 0.42)',
+    progress: '#4C8FFF',
+    cursor: '#F3F4F6',
+    windowBg: 'rgba(76, 143, 255, 0.12)',
+    drop: '#FF5A47',
+    accent: '#4C8FFF',
+    surface: '#171A20',
+    text: '#F3F4F6',
+    border: 'rgba(255, 255, 255, 0.22)',
+  },
+  light: {
+    base: 'rgba(17, 19, 23, 0.25)',
+    progress: '#1F64D8',
+    cursor: '#111317',
+    windowBg: 'rgba(31, 100, 216, 0.11)',
+    drop: '#D93829',
+    accent: '#1F64D8',
+    surface: '#FFFFFF',
+    text: '#111317',
+    border: 'rgba(17, 19, 23, 0.22)',
+  },
+};
+
+function makeMarkerLabel(
+  text: string,
+  palette: WavePalette,
+  primary = false,
+  rowIndex = 0
+): HTMLElement {
   const el = document.createElement('div');
   el.textContent = text;
+  // Translate vertically (instead of margin-top) so WaveSurfer's region wrapper never collapses stagger offsets.
+  const topOffset = primary ? 2 : 26 + rowIndex * 24;
   el.style.cssText = [
-    `background:${primary ? 'rgba(255,45,149,0.92)' : 'rgba(5,5,12,0.88)'}`,
-    `color:${primary ? '#ffffff' : color}`,
-    `border:1px solid ${color}`,
+    'display:inline-block',
+    'width:max-content',
+    'max-width:none',
+    'line-height:1.2',
+    'position:relative',
+    `background:${primary ? palette.drop : palette.surface}`,
+    `color:${primary ? '#ffffff' : palette.text}`,
+    `border:1px solid ${primary ? palette.drop : palette.border}`,
     'font-family:"JetBrains Mono",monospace',
     'font-size:10px',
-    'font-weight:700',
+    'font-weight:600',
     'padding:2px 6px',
-    'border-radius:999px',
+    'border-radius:4px',
     'white-space:nowrap',
-    'transform:translateX(-50%)',
-    'box-shadow:0 0 12px rgba(0,0,0,0.6)',
+    `transform:translate(-50%, ${topOffset}px)`,
+    'box-shadow:0 2px 8px rgba(0,0,0,0.28)',
     'pointer-events:auto',
-    'cursor:ew-resize',
-    `margin-top:${primary ? '2px' : '24px'}`,
+    `cursor:${primary ? 'ew-resize' : 'pointer'}`,
     'user-select:none',
   ].join(';');
   return el;
@@ -91,6 +142,7 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   onChangeDropMs,
   onReanalyze,
   isArmed,
+  resolvedTheme,
   onRequestSong,
   onTryDemo,
 }: WaveformDropSectionProps) {
@@ -98,7 +150,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   const wsRef = useRef<WaveSurfer | null>(null);
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null);
   const primaryRegionRef = useRef<Region | null>(null);
-  const isDraggingRef = useRef(false);
   const dropMsRef = useRef(dropMs);
   dropMsRef.current = dropMs;
   const isArmedRef = useRef(isArmed);
@@ -108,7 +159,7 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   const prevZoomRef = useRef(0);
   const flashTimeoutRef = useRef<number | null>(null);
 
-  const [zoomPxPerSec, setZoomPxPerSec] = useState(0); // 0 = fit full song
+  const [zoomPxPerSec, setZoomPxPerSec] = useState(0);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewLabel, setPreviewLabel] = useState<string | null>(null);
@@ -119,7 +170,7 @@ export const WaveformDropSection = memo(function WaveformDropSection({
   const previewEndSecRef = useRef<number | null>(null);
   const previewTargetDropMsRef = useRef<number | null>(null);
 
-  const triggerDropFlash = useCallback((durationMs = 650) => {
+  const triggerDropFlash = useCallback((durationMs = 520) => {
     setDropFlash(true);
     if (flashTimeoutRef.current !== null) {
       window.clearTimeout(flashTimeoutRef.current);
@@ -130,33 +181,35 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     }, durationMs);
   }, []);
 
+  const resolvedThemeRef = useRef(resolvedTheme);
+  resolvedThemeRef.current = resolvedTheme;
   const durationSec = song ? song.durationMs / 1000 : 0;
   const peaks = useMemo(
     () => (audioBuffer ? computePeaks(audioBuffer) : null),
     [audioBuffer]
   );
 
-  // Sync manual input field whenever dropMs changes externally (unless user is typing error)
   useEffect(() => {
     setManualInput(formatDurationMs(dropMs));
     setInputError(null);
   }, [dropMs]);
 
-  // Initialize / tear down WaveSurfer when audioBuffer changes
+  // Create / destroy WaveSurfer instance only when audioBuffer changes
   useEffect(() => {
     if (!containerRef.current || !audioBuffer || !peaks) return;
 
+    const palette = WAVE_PALETTES[resolvedThemeRef.current];
     const regions = RegionsPlugin.create();
     const ws = WaveSurfer.create({
       container: containerRef.current,
-      height: 156,
-      waveColor: 'rgba(139, 92, 246, 0.55)',
-      progressColor: '#00E5FF',
-      cursorColor: '#FFFFFF',
-      cursorWidth: 2,
+      height: 152,
+      waveColor: palette.base,
+      progressColor: palette.progress,
+      cursorColor: palette.cursor,
+      cursorWidth: 1.5,
       barWidth: 2,
       barGap: 1.5,
-      barRadius: 2,
+      barRadius: 1,
       normalize: true,
       interact: true,
       dragToSeek: false,
@@ -171,7 +224,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     wsRef.current = ws;
     regionsRef.current = regions;
 
-    // Clicking anywhere on waveform places the midnight drop marker (unless armed)
     ws.on('interaction', (newTimeSec: number) => {
       if (isArmedRef.current) return;
       const ms = clamp(Math.round(newTimeSec * 1000), 0, Math.round(audioBuffer.duration * 1000));
@@ -179,10 +231,8 @@ export const WaveformDropSection = memo(function WaveformDropSection({
       onChangeDropMsRef.current(ms);
     });
 
-    // Live dragging of primary drop marker
     regions.on('region-update', (region) => {
       if (region.id === 'primary-drop' && !isArmedRef.current) {
-        isDraggingRef.current = true;
         const ms = clamp(Math.round(region.start * 1000), 0, Math.round(audioBuffer.duration * 1000));
         setManualInput(formatDurationMs(ms));
       }
@@ -190,7 +240,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
 
     regions.on('region-updated', (region) => {
       if (region.id === 'primary-drop' && !isArmedRef.current) {
-        isDraggingRef.current = false;
         const ms = clamp(Math.round(region.start * 1000), 0, Math.round(audioBuffer.duration * 1000));
         onChangeDropMsRef.current(ms);
       }
@@ -214,7 +263,33 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     setZoomPxPerSec(0);
     setPlayheadSec(0);
 
+    // Force WaveSurfer to redraw at the new width when viewport resizes live (e.g. mobile <-> desktop).
+    let resizeRaf = 0;
+    let lastWidth = containerRef.current.clientWidth;
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const nextWidth = Math.round(entries[0]?.contentRect.width ?? 0);
+            if (!nextWidth || nextWidth === lastWidth) return;
+            lastWidth = nextWidth;
+            cancelAnimationFrame(resizeRaf);
+            resizeRaf = requestAnimationFrame(() => {
+              try {
+                ws.setOptions({ width: nextWidth });
+                if (prevZoomRef.current === 0) {
+                  ws.zoom(0);
+                }
+              } catch {
+                // Safe ignore during teardown
+              }
+            });
+          })
+        : null;
+    ro?.observe(containerRef.current);
+
     return () => {
+      cancelAnimationFrame(resizeRaf);
+      ro?.disconnect();
       primaryRegionRef.current = null;
       regionsRef.current = null;
       wsRef.current = null;
@@ -222,15 +297,26 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     };
   }, [audioBuffer, peaks]);
 
-  // Keep suggestion & primary drop markers synchronized on WaveSurfer
+  // Re-color WaveSurfer live when theme changes (no destroy / no scroll reset)
+  useEffect(() => {
+    if (!wsRef.current) return;
+    const palette = WAVE_PALETTES[resolvedTheme];
+    wsRef.current.setOptions({
+      waveColor: palette.base,
+      progressColor: palette.progress,
+      cursorColor: palette.cursor,
+    });
+  }, [resolvedTheme]);
+
+  // Keep candidate & primary drop markers synchronized
   useEffect(() => {
     const regions = regionsRef.current;
     if (!regions || !audioBuffer) return;
 
+    const palette = WAVE_PALETTES[resolvedTheme];
     regions.clearRegions();
     primaryRegionRef.current = null;
 
-    // Add pre-drop 10s preview window shading
     const dropSec = clamp(dropMs / 1000, 0, audioBuffer.duration);
     const previewStart = Math.max(0, dropSec - 10);
     if (dropSec - previewStart > 0.25) {
@@ -240,44 +326,47 @@ export const WaveformDropSection = memo(function WaveformDropSection({
         end: dropSec,
         drag: false,
         resize: false,
-        color: 'rgba(0, 229, 255, 0.11)',
+        color: palette.windowBg,
         avoidOverlapping: false,
       });
     }
 
-    // Add auto-detected candidate markers (non-draggable chips)
     if (analysis?.candidates) {
+      let rowIndex = 0;
       analysis.candidates.forEach((cand) => {
         const cSec = clamp(cand.timestampMs / 1000, 0, audioBuffer.duration);
-        const nearPrimary = Math.abs(cand.timestampMs - dropMs) < 350;
-        if (nearPrimary) return;
-        const color = cand.rank === 1 ? '#00E5FF' : cand.rank === 2 ? '#8B5CF6' : '#c084fc';
+        if (Math.abs(cand.timestampMs - dropMs) < 350) return;
         regions.addRegion({
           id: cand.id,
           start: cSec,
           drag: false,
           resize: false,
-          color,
-          content: makeMarkerLabel(`#${cand.rank} ${formatDurationMs(cand.timestampMs)}`, color, false),
+          color: palette.accent,
+          content: makeMarkerLabel(
+            `#${cand.rank} ${formatDurationMs(cand.timestampMs)}`,
+            palette,
+            false,
+            rowIndex
+          ),
           avoidOverlapping: true,
         });
+        rowIndex += 1;
       });
     }
 
-    // Primary draggable midnight drop marker
     const primary = regions.addRegion({
       id: 'primary-drop',
       start: dropSec,
       drag: !isArmed,
       resize: false,
-      color: '#FF2D95',
-      content: makeMarkerLabel(`DROP ${formatDurationMs(dropMs)}`, '#FF2D95', true),
+      color: palette.drop,
+      content: makeMarkerLabel(`DROP ${formatDurationMs(dropMs)}`, palette, true),
       avoidOverlapping: false,
     });
     primaryRegionRef.current = primary;
-  }, [analysis, audioBuffer, dropMs, isArmed]);
+  }, [analysis, audioBuffer, dropMs, isArmed, resolvedTheme]);
 
-  // Apply zoom updates without hijacking scroll position while nudging/editing dropMs
+  // Apply zoom without snapping scroll position while editing dropMs
   useEffect(() => {
     if (!wsRef.current || !audioBuffer) return;
     try {
@@ -291,14 +380,13 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     }
   }, [zoomPxPerSec, audioBuffer]);
 
-  // Track audioEngine preview playhead only while preview playback is active
+  // Track playhead only while preview is actively playing
   useEffect(() => {
     if (!isPlayingPreview) return;
     let rafId = 0;
 
     const tick = () => {
-      const playing = audioEngine.isPreviewPlaying();
-      if (!playing) {
+      if (!audioEngine.isPreviewPlaying()) {
         setIsPlayingPreview(false);
         setPreviewLabel(null);
         previewEndSecRef.current = null;
@@ -313,12 +401,11 @@ export const WaveformDropSection = memo(function WaveformDropSection({
         wsRef.current.setTime(clamp(pos, 0, durationSec));
       }
 
-      // Flash right as preview crosses the target drop timestamp
       const targetMs = previewTargetDropMsRef.current ?? dropMsRef.current;
       const distMs = targetMs - pos * 1000;
       const crossingNow = distMs <= 120 && distMs >= -450;
       if (crossingNow && !lastFlashCheckRef.current) {
-        triggerDropFlash(650);
+        triggerDropFlash(520);
       }
       lastFlashCheckRef.current = crossingNow;
 
@@ -339,7 +426,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     return () => cancelAnimationFrame(rafId);
   }, [isPlayingPreview, durationSec, triggerDropFlash]);
 
-  // Stop preview and clear flash timer on unmount
   useEffect(() => {
     return () => {
       audioEngine.stopPreview();
@@ -349,7 +435,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     };
   }, []);
 
-  // Stop preview automatically when armed
   useEffect(() => {
     if (isArmed && isPlayingPreview) {
       audioEngine.stopPreview();
@@ -384,7 +469,6 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     setIsPlayingPreview(true);
   }, [song, isArmed, isPlayingPreview, handleStop, playheadSec, durationSec, dropMs]);
 
-  // Space hotkey to toggle preview playback when focus is outside form/interactive elements
   useEffect(() => {
     if (!song || isArmed) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -429,9 +513,8 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     const currentSec = audioEngine.isPreviewPlaying()
       ? audioEngine.getPreviewPositionSec()
       : playheadSec;
-    const ms = clamp(Math.round(currentSec * 1000), 0, song.durationMs);
-    onChangeDropMs(ms);
-    triggerDropFlash(380);
+    onChangeDropMs(clamp(Math.round(currentSec * 1000), 0, song.durationMs));
+    triggerDropFlash(360);
   };
 
   const handleNudge = (deltaMs: number) => {
@@ -450,9 +533,9 @@ export const WaveformDropSection = memo(function WaveformDropSection({
     onChangeDropMs(clamp(parsed, 0, song.durationMs));
   };
 
-  const handleSelectCandidate = (cand: BeatDropCandidate) => {
-    if (isArmed) return;
-    onChangeDropMs(cand.timestampMs);
+  const handleResetToPrimary = () => {
+    if (!analysis?.candidates.length || isArmed) return;
+    onChangeDropMs(analysis.candidates[0].timestampMs);
   };
 
   const previewTimeRemainingToDrop =
@@ -460,205 +543,93 @@ export const WaveformDropSection = memo(function WaveformDropSection({
       ? previewTargetDropMsRef.current - playheadSec * 1000
       : null;
 
+  const topCandidate = analysis?.candidates[0] ?? null;
+  const canResetToPrimary = Boolean(
+    topCandidate && Math.abs(topCandidate.timestampMs - dropMs) > 5 && !isArmed
+  );
+
   return (
-    <section id="step-drop" className="scroll-mt-32 px-4 py-8 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-5xl">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <section id="step-drop" className="scroll-mt-24 px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <span className="font-mono-tabular text-xs font-semibold uppercase tracking-[0.2em] text-[#FF2D95]">
-              Step 2 — Find Your Perfect Drop
-            </span>
-            <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Auto-detect or dial in to the millisecond
+            <p className="section-kicker">02 — Analysis &amp; Cue Point</p>
+            <h2 className="font-display mt-1 text-2xl font-bold tracking-[-0.025em] text-[var(--md-text)] sm:text-[1.75rem]">
+              Pinpoint the musical moment
             </h2>
           </div>
 
           {song && (
-            <button
-              type="button"
-              onClick={onReanalyze}
-              disabled={isAnalyzing || isArmed}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-white/80 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
-            >
-              <RotateCcw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
-              <span>Re-analyze Drops</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {canResetToPrimary && (
+                <button
+                  type="button"
+                  onClick={handleResetToPrimary}
+                  className="md-btn md-btn-ghost h-8 px-3 text-xs"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  <span>Reset to #1</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onReanalyze}
+                disabled={isAnalyzing || isArmed}
+                className="md-btn md-btn-secondary h-8 px-3 text-xs"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
+                <span>Re-analyze</span>
+              </button>
+            </div>
           )}
         </div>
 
         {!song || !audioBuffer ? (
-          <div className="glass-panel flex flex-col items-center justify-center rounded-3xl px-6 py-14 text-center">
-            <Sparkles className="mb-3 h-9 w-9 text-[#8B5CF6]/70" />
-            <p className="font-display text-lg font-bold text-white">
-              Waveform editor unlocks once a song is loaded
+          <div className="md-panel flex flex-col items-center justify-center px-6 py-14 text-center">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--md-border)] bg-[var(--md-surface-well)] text-[var(--md-text-muted)]">
+              <AudioWaveform className="h-5 w-5" />
+            </div>
+            <p className="font-display text-base font-semibold text-[var(--md-text)]">
+              Mastering timeline unlocks once a track is loaded
             </p>
-            <p className="mt-1.5 max-w-md text-xs text-white/55">
-              We&apos;ll automatically scan bass intensity, spectral flux, and musical buildups to
-              suggest the top 3 beat drops on an interactive zoomable waveform.
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--md-text-secondary)]">
+              A 1024-point Hann-windowed FFT scans bass surges, buildup tension, pre-drop breaks,
+              and onset transients to surface the top three moments directly on the waveform.
             </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={onRequestSong}
-                className="rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9d74ff]"
-              >
-                Upload a Song
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button type="button" onClick={onRequestSong} className="md-btn md-btn-primary h-9 px-4 text-xs">
+                Choose a song
               </button>
-              <button
-                type="button"
-                onClick={onTryDemo}
-                className="rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-4 py-2 text-xs font-semibold text-[#c5f8ff] hover:bg-[#00E5FF]/20"
-              >
-                Load Demo Track
+              <button type="button" onClick={onTryDemo} className="md-btn md-btn-secondary h-9 px-4 text-xs">
+                Load demo track
               </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-5">
-            {/* Automatic Beat Drop Suggestions */}
-            <div className="glass-panel rounded-3xl p-5 sm:p-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4.5 w-4.5 text-[#00E5FF]" />
-                  <h3 className="font-display text-base font-bold text-white">
-                    Top 3 Suggested Beat Drops
-                  </h3>
-                </div>
-                {analysis && !isAnalyzing && (
-                  <span className="font-mono-tabular text-[11px] text-white/45">
-                    Analyzed in {analysis.analysisDurationMs} ms ·{' '}
-                    {analysis.estimatedBpm ? `~${analysis.estimatedBpm} BPM` : 'Free tempo'}
-                  </span>
-                )}
-              </div>
-
-              {isAnalyzing ? (
-                <div className="rounded-2xl border border-[#8B5CF6]/25 bg-[#8B5CF6]/[0.06] p-6">
-                  <div className="flex items-center gap-3">
-                    <Loader2 className="h-5 w-5 animate-spin text-[#00E5FF]" />
-                    <span className="text-sm font-medium text-white">{analysisStage}</span>
-                    <span className="font-mono-tabular ml-auto text-xs font-bold text-[#00E5FF]">
-                      {analysisProgress}%
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Beat drop analysis progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={analysisProgress}
-                    className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"
-                  >
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] via-[#8B5CF6] to-[#FF2D95] transition-all duration-150"
-                      style={{ width: `${analysisProgress}%` }}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  {(analysis?.candidates ?? []).map((cand) => {
-                    const isSelected = Math.abs(cand.timestampMs - dropMs) <= 150;
-                    return (
-                      <div
-                        key={cand.id}
-                        className={`relative flex flex-col rounded-2xl border p-4 transition-all ${
-                          isSelected
-                            ? 'border-[#FF2D95]/75 bg-[#FF2D95]/[0.1] shadow-[0_0_28px_rgba(255,45,149,0.2)]'
-                            : 'border-white/[0.08] bg-white/[0.025] hover:border-white/25'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 font-mono-tabular text-[10px] font-bold uppercase tracking-wider text-white/80">
-                              #{cand.rank} · {cand.confidence}% match
-                            </span>
-                            <p className="font-display mt-1.5 text-sm font-bold text-white">
-                              {cand.label}
-                            </p>
-                          </div>
-                          <span className="font-mono-tabular text-base font-bold text-[#00E5FF]">
-                            {formatDurationMs(cand.timestampMs)}
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap gap-1">
-                          {cand.reasons.map((r) => (
-                            <span
-                              key={r}
-                              className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-white/65"
-                            >
-                              {r}
-                            </span>
-                          ))}
-                        </div>
-
-                        <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-2.5 font-mono-tabular text-[10px] text-white/55">
-                          <div>
-                            Bass jump: <span className="text-white">+{cand.metrics.bassJumpPct}%</span>
-                          </div>
-                          <div>
-                            Buildup: <span className="text-white">{cand.metrics.buildupStrength}/100</span>
-                          </div>
-                        </div>
-
-                        <div className="mt-3.5 flex gap-2">
-                          <button
-                            type="button"
-                            disabled={isArmed}
-                            onClick={() => handlePreviewDrop(cand.timestampMs, `Drop #${cand.rank}`, 6, 5)}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/10 py-2 text-[11px] font-semibold text-[#c5f8ff] transition-colors hover:bg-[#00E5FF]/20 disabled:opacity-40"
-                          >
-                            <Play className="h-3 w-3 fill-current" />
-                            Preview
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isArmed}
-                            aria-pressed={isSelected}
-                            onClick={() => handleSelectCandidate(cand)}
-                            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-bold transition-colors disabled:opacity-40 ${
-                              isSelected
-                                ? 'bg-[#FF2D95] text-white'
-                                : 'bg-white/10 text-white hover:bg-[#8B5CF6]/60'
-                            }`}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            {isSelected ? 'Selected' : 'Use Drop'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Interactive Zoomable Waveform & Fine-Tuning */}
+          <div className="space-y-4">
+            {/* Master Waveform Console */}
             <div
-              className={`glass-panel overflow-hidden rounded-3xl p-5 transition-all sm:p-6 ${
-                dropFlash
-                  ? 'border-[#FF2D95]/85 shadow-[0_0_50px_rgba(255,45,149,0.45)]'
-                  : ''
+              className={`md-panel overflow-hidden transition-colors ${
+                dropFlash ? 'border-[var(--md-drop)]' : ''
               }`}
             >
-              {/* Waveform toolbar */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
+              {/* Transport toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-border)] bg-[var(--md-surface-well)] px-4 py-2.5 sm:px-5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={isArmed}
                     onClick={handleTogglePlay}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#050508] transition-transform hover:scale-[1.02] disabled:opacity-40"
+                    className="md-btn md-btn-primary h-8 px-3.5 text-xs"
                   >
                     {isPlayingPreview ? (
                       <>
-                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <Square className="h-3 w-3 fill-current" />
                         <span>Stop</span>
                       </>
                     ) : (
                       <>
-                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <Play className="h-3 w-3 fill-current" />
                         <span>Play</span>
                       </>
                     )}
@@ -667,33 +638,40 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                   <button
                     type="button"
                     disabled={isArmed}
-                    onClick={() => handlePreviewDrop(dropMs, 'Drop Preview (-10s)', 10, 7)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#FF2D95]/45 bg-[#FF2D95]/15 px-3.5 py-2 text-xs font-semibold text-[#ffd1e8] transition-colors hover:bg-[#FF2D95]/28 disabled:opacity-40"
+                    onClick={() => handlePreviewDrop(dropMs, 'Drop Preview (−10s)', 10, 7)}
+                    className="md-btn h-8 border border-[var(--md-drop-border)] bg-[var(--md-drop-soft)] px-3 text-xs text-[var(--md-drop)] hover:opacity-90"
                   >
                     <Volume2 className="h-3.5 w-3.5" />
-                    <span>Preview (-10s)</span>
+                    <span>Preview −10s</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isArmed}
                     onClick={handleMarkMoment}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-3.5 py-2 text-xs font-semibold text-[#c5f8ff] transition-colors hover:bg-[#00E5FF]/24 disabled:opacity-40"
+                    className="md-btn md-btn-secondary h-8 px-3 text-xs"
                   >
-                    <Flag className="h-3.5 w-3.5" />
-                    <span>Mark This Moment</span>
+                    <Flag className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                    <span>Mark here</span>
                   </button>
+
+                  <span className="ml-1 hidden font-mono-tabular text-[11px] text-[var(--md-text-muted)] sm:inline">
+                    Playhead{' '}
+                    <strong className="text-[var(--md-text)]">
+                      {formatDurationMs(playheadSec * 1000)}
+                    </strong>
+                  </span>
                 </div>
 
                 {/* Zoom controls */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setZoomPxPerSec((z) => (z <= 25 ? 0 : Math.max(0, z - 40)))}
-                    className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-white/70 hover:text-white"
+                    className="md-btn md-btn-ghost h-8 w-8 px-0"
                     aria-label="Zoom out waveform"
                   >
-                    <ZoomOut className="h-4 w-4" />
+                    <ZoomOut className="h-3.5 w-3.5" />
                   </button>
                   <input
                     type="range"
@@ -702,85 +680,88 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                     step={10}
                     value={zoomPxPerSec}
                     onChange={(e) => setZoomPxPerSec(Number(e.target.value))}
-                    className="neon-range w-24 sm:w-28"
+                    className="studio-range w-20 sm:w-28"
                     aria-label="Waveform zoom level"
                   />
                   <button
                     type="button"
                     onClick={() => setZoomPxPerSec((z) => Math.min(260, z + 40))}
-                    className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-white/70 hover:text-white"
+                    className="md-btn md-btn-ghost h-8 w-8 px-0"
                     aria-label="Zoom in waveform"
                   >
-                    <ZoomIn className="h-4 w-4" />
+                    <ZoomIn className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setZoomPxPerSec(0)}
-                    className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-[10px] font-semibold text-white/70 hover:text-white"
-                    title="Fit whole song"
+                    className="md-btn md-btn-secondary h-8 px-2 text-[10px] font-mono-tabular uppercase"
+                    title="Fit full track"
                     aria-label="Fit entire waveform"
                   >
-                    <Maximize className="h-3.5 w-3.5" />
+                    <Maximize className="h-3 w-3" />
+                    <span className="hidden sm:inline">Fit</span>
                   </button>
                 </div>
               </div>
 
-              {/* Live preview countdown badge */}
+              {/* Active preview status strip */}
               {isPlayingPreview && previewTimeRemainingToDrop !== null && (
-                <div className="mb-3 flex items-center justify-between rounded-xl border border-[#00E5FF]/30 bg-[#00E5FF]/[0.08] px-3.5 py-2 text-xs">
-                  <span className="font-medium text-[#c5f8ff]">
-                    {previewLabel ?? 'Preview'} · Playhead{' '}
-                    <span className="font-mono-tabular font-bold text-white">
-                      {formatDurationMs(playheadSec * 1000)}
-                    </span>
+                <div className="flex items-center justify-between border-b border-[var(--md-border)] bg-[var(--md-accent-soft)] px-4 py-2 font-mono-tabular text-[11px] sm:px-5">
+                  <span className="text-[var(--md-text)]">
+                    {previewLabel ?? 'Preview'} · {formatDurationMs(playheadSec * 1000)}
                   </span>
                   <span
-                    className={`font-mono-tabular font-bold ${
-                      previewTimeRemainingToDrop <= 0 ? 'text-[#FF2D95]' : 'text-[#00E5FF]'
+                    className={`font-semibold ${
+                      previewTimeRemainingToDrop <= 0
+                        ? 'text-[var(--md-drop)]'
+                        : 'text-[var(--md-accent)]'
                     }`}
                   >
                     {previewTimeRemainingToDrop > 0
                       ? `Drop in ${(previewTimeRemainingToDrop / 1000).toFixed(2)}s`
-                      : '🔥 DROP HIT!'}
+                      : 'CUE POINT HIT'}
                   </span>
                 </div>
               )}
 
-              {/* WaveSurfer canvas host */}
-              <div className="wavesurfer-host relative rounded-2xl border border-white/[0.08] bg-black/45 px-3 py-4">
+              {/* WaveSurfer canvas */}
+              <div className="wavesurfer-host bg-[var(--md-surface-well)] px-3 py-5 sm:px-5">
                 <div ref={containerRef} className="w-full" />
                 {isArmed && (
-                  <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/45 backdrop-blur-[2px]">
-                    <span className="rounded-full border border-[#FF2D95]/50 bg-[#050508]/90 px-4 py-1.5 text-xs font-semibold text-[#ffd1e8]">
-                      Locked while armed — disarm to edit drop
+                  <div className="absolute inset-0 flex items-center justify-center bg-[var(--md-backdrop)] backdrop-blur-[2px]">
+                    <span className="rounded-[6px] border border-[var(--md-drop-border)] bg-[var(--md-surface)] px-4 py-2 text-xs font-semibold text-[var(--md-text)]">
+                      Cue point locked while armed — disarm to edit
                     </span>
                   </div>
                 )}
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono-tabular text-[11px] text-white/45">
-                <span>Click waveform, drag DROP marker, or press Space to preview</span>
+              {/* Waveform footer legend */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-border)] px-4 py-2 font-mono-tabular text-[10px] text-[var(--md-text-muted)] sm:px-5">
+                <span>Click waveform, drag DROP marker, or press Space to play/stop</span>
                 <span>
-                  Zoom: {zoomPxPerSec === 0 ? 'Fit' : `${zoomPxPerSec} px/s`} · Duration:{' '}
+                  Zoom: {zoomPxPerSec === 0 ? 'Fit' : `${zoomPxPerSec} px/s`} · Track:{' '}
                   {formatDurationMs(song.durationMs)}
                 </span>
               </div>
 
-              {/* Manual timestamp input + fine tuning controls */}
-              <div className="mt-5 grid grid-cols-1 gap-4 border-t border-white/[0.08] pt-5 md:grid-cols-[1fr_auto]">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-white/75">
-                    <Target className="h-4 w-4 text-[#FF2D95]" />
-                    <label htmlFor="manual-drop-input">Exact Drop (MM:SS.mmm)</label>
-                  </div>
-                  <div className="flex items-center gap-2">
+              {/* Precision Adjustment Deck */}
+              <div className="grid grid-cols-1 gap-4 border-t border-[var(--md-border)] p-4 sm:p-5 lg:grid-cols-[1fr_auto] lg:items-center">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="manual-drop-input"
+                      className="font-mono-tabular text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-secondary)]"
+                    >
+                      Cue Timestamp
+                    </label>
                     <input
                       id="manual-drop-input"
                       type="text"
                       disabled={isArmed}
                       value={manualInput}
                       aria-invalid={Boolean(inputError)}
-                      aria-describedby={inputError ? 'manual-drop-error' : undefined}
+                      aria-describedby={inputError ? 'manual-drop-error' : 'precision-note'}
                       onChange={(e) => {
                         setManualInput(e.target.value);
                         setInputError(null);
@@ -789,27 +770,38 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                         if (e.key === 'Enter') handleManualSubmit();
                       }}
                       onBlur={handleManualSubmit}
-                      placeholder="01:23.500"
-                      className="font-mono-tabular w-32 rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-sm font-bold text-[#00E5FF] outline-none focus:border-[#00E5FF] disabled:opacity-50"
+                      placeholder="00:48.000"
+                      className="md-input font-mono-tabular h-9 w-32 px-3 text-sm font-semibold text-[var(--md-drop)]"
                     />
                     <button
                       type="button"
                       disabled={isArmed}
                       onClick={handleManualSubmit}
-                      className="rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.14] disabled:opacity-40"
+                      className="md-btn md-btn-secondary h-9 px-3 text-xs"
                     >
-                      Set
+                      Apply
                     </button>
+                    {inputError && (
+                      <span
+                        id="manual-drop-error"
+                        role="alert"
+                        className="text-xs font-medium text-[var(--md-error)]"
+                      >
+                        {inputError}
+                      </span>
+                    )}
                   </div>
-                  {inputError && (
-                    <span id="manual-drop-error" role="alert" className="text-[11px] text-red-300">
-                      {inputError}
-                    </span>
-                  )}
+                  <p id="precision-note" className="text-[11px] text-[var(--md-text-muted)]">
+                    Editor adjustment resolution is ±10 ms; actual acoustic output timing depends on speaker &amp; Bluetooth latency.
+                  </p>
                 </div>
 
-                {/* Fine-tune buttons: ±1s, ±100ms, ±10ms */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                {/* Tactile nudge matrix */}
+                <div
+                  className="grid grid-cols-6 gap-1 sm:flex sm:flex-wrap"
+                  role="group"
+                  aria-label="Fine-tune drop timestamp"
+                >
                   {[-1000, -100, -10, 10, 100, 1000].map((delta) => {
                     const label =
                       Math.abs(delta) >= 1000
@@ -821,7 +813,7 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                         type="button"
                         disabled={isArmed}
                         onClick={() => handleNudge(delta)}
-                        className="font-mono-tabular rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-2 text-[11px] font-semibold text-white/80 transition-colors hover:border-[#00E5FF]/50 hover:bg-[#00E5FF]/15 hover:text-white disabled:opacity-40"
+                        className="md-btn md-btn-secondary font-mono-tabular h-9 px-2 text-[11px] font-medium sm:px-3"
                       >
                         {label}
                       </button>
@@ -829,6 +821,148 @@ export const WaveformDropSection = memo(function WaveformDropSection({
                   })}
                 </div>
               </div>
+            </div>
+
+            {/* Candidate Selector Strip */}
+            <div className="md-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--md-border)] px-4 py-3 sm:px-5">
+                <h3 className="font-display text-sm font-bold text-[var(--md-text)]">
+                  Detected Beat-Drop Candidates
+                </h3>
+                {analysis && !isAnalyzing && (
+                  <span className="font-mono-tabular text-[11px] text-[var(--md-text-muted)]">
+                    FFT analyzed in {analysis.analysisDurationMs} ms ·{' '}
+                    {analysis.estimatedBpm ? `~${analysis.estimatedBpm} BPM` : 'Free tempo'}
+                  </span>
+                )}
+              </div>
+
+              {isAnalyzing ? (
+                <div className="p-5">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--md-accent)]" />
+                    <span className="font-medium text-[var(--md-text)]">{analysisStage}</span>
+                    <span className="font-mono-tabular ml-auto font-semibold text-[var(--md-accent)]">
+                      {analysisProgress}%
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Beat drop analysis progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={analysisProgress}
+                    className="mt-3 h-1.5 overflow-hidden rounded-[2px] bg-[var(--md-border)]"
+                  >
+                    <div
+                      className="h-full bg-[var(--md-accent)] transition-all duration-150"
+                      style={{ width: `${analysisProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`grid grid-cols-1 divide-y divide-[var(--md-border)] md:divide-x md:divide-y-0 ${
+                    (analysis?.candidates?.length ?? 0) === 1
+                      ? 'md:grid-cols-1'
+                      : (analysis?.candidates?.length ?? 0) === 2
+                        ? 'md:grid-cols-2'
+                        : 'md:grid-cols-3'
+                  }`}
+                >
+                  {(analysis?.candidates ?? []).map((cand: BeatDropCandidate) => {
+                    const isSelected = Math.abs(cand.timestampMs - dropMs) <= 150;
+                    return (
+                      <div
+                        key={cand.id}
+                        className={`relative flex flex-col justify-between p-4 transition-colors sm:p-5 ${
+                          isSelected ? 'bg-[var(--md-drop-soft)]' : 'bg-transparent'
+                        }`}
+                      >
+                        {isSelected && (
+                          <span
+                            className="absolute inset-x-0 top-0 h-0.5 bg-[var(--md-drop)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-muted)]">
+                                #{cand.rank} · {cand.confidence}% match
+                              </span>
+                              <p className="font-display mt-0.5 text-sm font-bold text-[var(--md-text)]">
+                                {cand.label}
+                              </p>
+                            </div>
+                            <span
+                              className={`font-mono-tabular text-sm font-bold ${
+                                isSelected ? 'text-[var(--md-drop)]' : 'text-[var(--md-text)]'
+                              }`}
+                            >
+                              {formatDurationMs(cand.timestampMs)}
+                            </span>
+                          </div>
+
+                          {/* Honest confidence bar */}
+                          <div className="mt-2.5 h-1 w-full overflow-hidden rounded-[1px] bg-[var(--md-border)]">
+                            <div
+                              className={`h-full ${
+                                isSelected ? 'bg-[var(--md-drop)]' : 'bg-[var(--md-accent)]'
+                              }`}
+                              style={{ width: `${cand.confidence}%` }}
+                            />
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {cand.reasons.map((r) => (
+                              <span
+                                key={r}
+                                className="rounded-[4px] border border-[var(--md-border)] bg-[var(--md-surface-well)] px-1.5 py-0.5 text-[10px] text-[var(--md-text-secondary)]"
+                              >
+                                {r}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="mt-3 flex gap-4 font-mono-tabular text-[10px] text-[var(--md-text-muted)]">
+                            <span>
+                              Bass <strong className="text-[var(--md-text)]">+{cand.metrics.bassJumpPct}%</strong>
+                            </span>
+                            <span>
+                              Buildup <strong className="text-[var(--md-text)]">{cand.metrics.buildupStrength}/100</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex gap-2">
+                          <button
+                            type="button"
+                            disabled={isArmed}
+                            onClick={() => handlePreviewDrop(cand.timestampMs, `Candidate #${cand.rank}`, 6, 5)}
+                            className="md-btn md-btn-secondary h-8 flex-1 text-xs"
+                          >
+                            <Play className="h-3 w-3" />
+                            <span>Preview</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isArmed}
+                            aria-pressed={isSelected}
+                            onClick={() => onChangeDropMs(cand.timestampMs)}
+                            className={`md-btn h-8 flex-1 text-xs ${
+                              isSelected ? 'md-btn-drop' : 'md-btn-primary'
+                            }`}
+                          >
+                            {isSelected && <Check className="h-3.5 w-3.5" />}
+                            <span>{isSelected ? 'Selected' : 'Select'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Upload, Sparkles, Radio, ChevronDown } from 'lucide-react';
+import { ArrowRight, Upload, Play, ShieldCheck } from 'lucide-react';
 import { useClockTick } from '../hooks/useClockTick';
+import type { ResolvedTheme } from '../hooks/useTheme';
 import { splitCountdownMs } from '../utils/time';
 
 interface HeroSectionProps {
@@ -10,6 +11,7 @@ interface HeroSectionProps {
   tickEnabled: boolean;
   nyeYear: number;
   timezone: string;
+  resolvedTheme: ResolvedTheme;
   onChooseSong: () => void;
   onTryDemo: () => void;
   isDemoLoading: boolean;
@@ -17,7 +19,31 @@ interface HeroSectionProps {
   envelope: Float32Array | null;
 }
 
-function HeroWaveform({ envelope }: { envelope: Float32Array | null }) {
+const CHRONO_PALETTES: Record<
+  ResolvedTheme,
+  { base: string; accent: string; drop: string; tick: string }
+> = {
+  dark: {
+    base: 'rgba(180, 188, 200, 0.44)',
+    accent: '#4C8FFF',
+    drop: '#FF5A47',
+    tick: 'rgba(255, 255, 255, 0.16)',
+  },
+  light: {
+    base: 'rgba(17, 19, 23, 0.24)',
+    accent: '#1F64D8',
+    drop: '#D93829',
+    tick: 'rgba(17, 19, 23, 0.18)',
+  },
+};
+
+function ChronographTimeline({
+  envelope,
+  resolvedTheme,
+}: {
+  envelope: Float32Array | null;
+  resolvedTheme: ResolvedTheme;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -26,112 +52,87 @@ function HeroWaveform({ envelope }: { envelope: Float32Array | null }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    let rafId = 0;
-    let phase = 0;
+    // Deterministic theme lookup avoids React child-before-parent useEffect race on theme switches.
+    const palette = CHRONO_PALETTES[resolvedTheme];
+    const baseColor = palette.base;
+    const accentColor = palette.accent;
+    const dropColor = palette.drop;
+    const mutedLine = palette.tick;
 
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
 
-    const draw = () => {
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      if (w <= 0 || h <= 0) {
-        rafId = requestAnimationFrame(draw);
-        return;
+    // Subtle ruler ticks along top edge
+    ctx.fillStyle = mutedLine;
+    const majorCount = 12;
+    for (let i = 0; i <= majorCount * 4; i++) {
+      const x = (i / (majorCount * 4)) * w;
+      const isMajor = i % 4 === 0;
+      ctx.fillRect(x, 0, 1, isMajor ? 7 : 3);
+    }
+
+    const dropRatio = 0.62;
+    const bars = Math.max(44, Math.min(72, Math.floor(w / 6.5)));
+    const gap = w / bars;
+    const barW = Math.max(1.8, gap * 0.48);
+    const midY = h * 0.56;
+
+    for (let i = 0; i < bars; i++) {
+      const norm = i / bars;
+      let amp: number;
+      if (envelope && envelope.length > 4) {
+        const idx = Math.min(envelope.length - 1, Math.floor(norm * envelope.length));
+        amp = Math.max(0.1, envelope[idx]);
+      } else {
+        // Disciplined buildup -> brief silence vacuum -> clean climax silhouette
+        if (norm < 0.42) amp = 0.16 + norm * 0.5 + Math.sin(norm * 28) * 0.08;
+        else if (norm < 0.56) amp = 0.36 + (norm - 0.42) * 1.9 + Math.sin(norm * 40) * 0.09;
+        else if (norm < dropRatio - 0.015) amp = 0.12;
+        else if (norm < 0.88) amp = 0.88 - (norm - dropRatio) * 0.85 + Math.sin(norm * 35) * 0.1;
+        else amp = Math.max(0.12, 0.58 * (1 - (norm - 0.88) / 0.14));
       }
 
-      ctx.clearRect(0, 0, w, h);
-      const bars = Math.max(46, Math.min(96, Math.floor(w / 10)));
-      const gap = w / bars;
-      const barW = Math.max(2, gap * 0.52);
-      const centerY = h / 2;
+      const barH = Math.max(3, amp * (h * 0.58));
+      const x = i * gap + (gap - barW) / 2;
+      const y = midY - barH / 2;
 
-      const grad = ctx.createLinearGradient(0, 0, w, 0);
-      grad.addColorStop(0, '#00E5FF');
-      grad.addColorStop(0.5, '#8B5CF6');
-      grad.addColorStop(1, '#FF2D95');
-
-      const dropRatio = 0.56;
-
-      for (let i = 0; i < bars; i++) {
-        const norm = i / bars;
-        let amp: number;
-        if (envelope && envelope.length > 4) {
-          const idx = Math.min(envelope.length - 1, Math.floor(norm * envelope.length));
-          const shimmer = prefersReduced ? 1 : 0.84 + 0.16 * Math.sin(phase * 1.9 + i * 0.32);
-          amp = Math.max(0.12, envelope[idx] * shimmer);
-        } else {
-          // Dramatic festival waveform silhouette with rising buildup & huge drop past 56%
-          const wave = Math.sin(norm * 14 + phase) * 0.16 + Math.sin(norm * 31 - phase * 1.3) * 0.12;
-          let contour = 0.25 + norm * 0.32;
-          if (norm > 0.48 && norm < 0.55) {
-            contour = 0.16; // Pre-drop breath
-          } else if (norm >= 0.55 && norm < 0.86) {
-            contour = 0.82 - (norm - 0.55) * 0.35; // Drop explosion
-          } else if (norm >= 0.86) {
-            contour = 0.55 * (1 - (norm - 0.86) / 0.18);
-          }
-          amp = Math.max(0.1, Math.min(0.96, contour + (prefersReduced ? 0 : wave)));
-        }
-
-        const barH = Math.max(4, amp * (h * 0.82));
-        const x = i * gap + (gap - barW) / 2;
-        const y = centerY - barH / 2;
-
-        ctx.fillStyle = grad;
-        ctx.globalAlpha = norm >= dropRatio - 0.02 && norm <= dropRatio + 0.02 ? 1 : 0.48 + amp * 0.45;
-        ctx.beginPath();
-        ctx.roundRect(x, y, barW, barH, barW / 2);
-        ctx.fill();
+      if (Math.abs(norm - dropRatio) < 0.012) {
+        ctx.fillStyle = dropColor;
+      } else if (norm > dropRatio) {
+        ctx.fillStyle = accentColor;
+      } else {
+        ctx.fillStyle = baseColor;
       }
-
-      // Highlight glowing midnight drop line
-      const markerX = w * dropRatio;
-      ctx.globalAlpha = 0.9;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.5;
-      ctx.shadowColor = '#FF2D95';
-      ctx.shadowBlur = 14;
+      ctx.globalAlpha = norm > dropRatio ? 0.88 : 0.72;
       ctx.beginPath();
-      ctx.moveTo(markerX, 4);
-      ctx.lineTo(markerX, h - 4);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-
-      // Glowing node on top of line
-      ctx.fillStyle = '#FF2D95';
-      ctx.beginPath();
-      ctx.arc(markerX, 7, 4, 0, Math.PI * 2);
+      ctx.roundRect(x, y, barW, barH, 1.5);
       ctx.fill();
-      ctx.globalAlpha = 1;
+    }
 
-      if (!prefersReduced) {
-        phase += 0.032;
-        rafId = requestAnimationFrame(draw);
-      }
-    };
-
-    resize();
-    draw();
-    window.addEventListener('resize', resize);
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
-    };
-  }, [envelope]);
+    // Crisp 12:00 strike line
+    const markerX = w * dropRatio;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = dropColor;
+    ctx.fillRect(markerX - 0.75, 0, 1.5, h);
+    ctx.beginPath();
+    ctx.arc(markerX, 11, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }, [envelope, resolvedTheme]);
 
   return (
-    <div className="relative h-20 w-full sm:h-24">
-      <canvas ref={canvasRef} className="h-full w-full" aria-hidden="true" />
-      <div className="pointer-events-none absolute left-[56%] top-0 -translate-x-1/2 -translate-y-6 whitespace-nowrap rounded-full border border-[#FF2D95]/45 bg-[#FF2D95]/15 px-2.5 py-0.5 font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-[#ffc2e2] backdrop-blur-md">
-        12:00:00 AM Drop
+    <div className="relative">
+      <div className="mb-2 flex items-center justify-between font-mono-tabular text-[10px] uppercase tracking-[0.12em] text-[var(--md-text-muted)]">
+        <span>{envelope ? 'Active track profile' : 'Example buildup → drop'}</span>
+        <span className="font-semibold text-[var(--md-drop)]">00:00:00.000 target</span>
+      </div>
+      <div className="md-well h-24 w-full overflow-hidden p-2">
+        <canvas ref={canvasRef} className="h-full w-full" aria-hidden="true" />
       </div>
     </div>
   );
@@ -149,39 +150,35 @@ function HeroCountdownDigits({
   const nowMs = useClockTick(33, clockOffsetMs, tickEnabled);
   const parts = splitCountdownMs(Math.max(0, nyeEpochMs - nowMs));
 
-  const segments = [
+  const cells = [
     ...(parts.days > 0 ? [{ label: 'DAYS', value: String(parts.days).padStart(2, '0') }] : []),
     { label: 'HRS', value: String(parts.hours).padStart(2, '0') },
     { label: 'MIN', value: String(parts.minutes).padStart(2, '0') },
     { label: 'SEC', value: String(parts.seconds).padStart(2, '0') },
-    { label: 'MS', value: String(parts.milliseconds).padStart(3, '0'), accent: true },
+    { label: 'MS', value: String(parts.milliseconds).padStart(3, '0'), isMs: true },
   ];
 
   return (
-    <div className="flex flex-wrap items-baseline justify-center gap-2 sm:gap-4">
-      {segments.map((seg, i) => (
-        <div key={seg.label} className="flex items-baseline gap-2 sm:gap-4">
-          <div className="flex flex-col items-center">
+    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-2 sm:gap-x-2">
+      {cells.map((cell, idx) => (
+        <div key={cell.label} className="flex items-baseline gap-1.5 sm:gap-2">
+          <div className="flex flex-col">
             <span
-              className={`font-mono-tabular font-bold leading-none tracking-tight ${
-                seg.accent
-                  ? 'text-2xl text-[#00E5FF] sm:text-4xl'
-                  : 'text-3xl text-white sm:text-6xl'
+              className={`font-mono-tabular font-semibold leading-none tracking-[-0.03em] ${
+                cell.isMs
+                  ? 'text-2xl text-[var(--md-drop)] sm:text-3xl'
+                  : 'text-[2.1rem] text-[var(--md-text)] sm:text-[2.75rem]'
               }`}
             >
-              {seg.value}
+              {cell.value}
             </span>
-            <span className="mt-1.5 font-mono-tabular text-[10px] tracking-[0.2em] text-white/45 sm:text-[11px]">
-              {seg.label}
+            <span className="mt-1.5 font-mono-tabular text-[10px] tracking-[0.14em] text-[var(--md-text-muted)]">
+              {cell.label}
             </span>
           </div>
-          {i < segments.length - 1 && (
-            <span
-              className={`font-mono-tabular pb-4 text-xl text-white/25 sm:text-4xl ${
-                seg.label === 'SEC' ? 'text-[#00E5FF]/50' : ''
-              }`}
-            >
-              {seg.label === 'SEC' ? '.' : ':'}
+          {idx < cells.length - 1 && (
+            <span className="font-mono-tabular pb-4 text-xl text-[var(--md-text-muted)] opacity-55 sm:text-2xl">
+              {cell.label === 'SEC' ? '.' : ':'}
             </span>
           )}
         </div>
@@ -196,103 +193,114 @@ export const HeroSection = memo(function HeroSection({
   tickEnabled,
   nyeYear,
   timezone,
+  resolvedTheme,
   onChooseSong,
   onTryDemo,
   isDemoLoading,
   hasSong,
   envelope,
 }: HeroSectionProps) {
-
   return (
-    <section className="relative z-10 px-4 pb-10 pt-10 sm:px-6 sm:pb-16 sm:pt-14">
-      <div className="mx-auto max-w-5xl text-center">
-        {/* Eyebrow badge */}
+    <section className="relative z-10 px-4 pb-10 pt-10 sm:px-6 sm:pb-14 sm:pt-14">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12">
+        {/* Left: Editorial lead */}
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45 }}
-          className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.04] px-4 py-1.5 text-xs font-medium text-white/80 backdrop-blur-md"
+          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
         >
-          <Radio className="h-3.5 w-3.5 text-[#00E5FF]" />
-          <span>Precision Web Audio Sync · 100% Local &amp; Private</span>
+          <div className="mb-5 inline-flex items-center gap-2 font-mono-tabular text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--md-text-muted)]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--md-success)]" />
+            <span>Local-first audio timing · Zero uploads</span>
+          </div>
+
+          <h1
+            className="font-display max-w-xl font-bold leading-[1.04] tracking-[-0.035em] text-[var(--md-text)]"
+            style={{ fontSize: 'clamp(2.35rem, 5vw, 4rem)' }}
+          >
+            Hit the drop at exactly midnight.
+          </h1>
+
+          <p className="mt-5 max-w-lg text-[15px] leading-relaxed text-[var(--md-text-secondary)] sm:text-base">
+            Drop in any track, pinpoint the beat drop with FFT analysis and a zoomable waveform,
+            calibrate your speakers, and schedule playback on the Web Audio clock so the climax
+            lands with the countdown.
+          </p>
+
+          <div className="mt-7 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={onChooseSong}
+              className="md-btn md-btn-primary h-11 px-5 text-sm"
+            >
+              <Upload className="h-4 w-4" />
+              <span>{hasSong ? 'Open Studio Workspace' : 'Choose a song'}</span>
+              <ArrowRight className="h-4 w-4 opacity-75" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onTryDemo}
+              disabled={isDemoLoading}
+              className="md-btn md-btn-secondary h-11 px-5 text-sm"
+            >
+              <Play className={`h-3.5 w-3.5 ${isDemoLoading ? 'animate-pulse text-[var(--md-accent)]' : ''}`} />
+              <span>{isDemoLoading ? 'Synthesizing demo…' : 'Try built-in demo'}</span>
+            </button>
+          </div>
+
+          {/* Concise journey index */}
+          <ol className="mt-8 grid max-w-lg grid-cols-2 gap-x-5 gap-y-2.5 border-t border-[var(--md-border)] pt-5 sm:grid-cols-4">
+            {[
+              { n: '01', t: 'Load track' },
+              { n: '02', t: 'Select drop' },
+              { n: '03', t: 'Calibrate' },
+              { n: '04', t: 'Midnight' },
+            ].map((item) => (
+              <li key={item.n} className="flex items-baseline gap-2">
+                <span className="font-mono-tabular text-[11px] font-medium text-[var(--md-text-muted)]">
+                  {item.n}
+                </span>
+                <span className="text-xs font-medium text-[var(--md-text-secondary)]">
+                  {item.t}
+                </span>
+              </li>
+            ))}
+          </ol>
         </motion.div>
 
-        {/* Hero Headline */}
-        <motion.h1
+        {/* Right: Live Precision Chronograph Card */}
+        <motion.div
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.05 }}
-          className="font-display mx-auto max-w-4xl text-4xl font-bold leading-[1.03] tracking-[-0.03em] text-white sm:text-6xl lg:text-7xl"
+          transition={{ duration: 0.45, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          className="md-panel overflow-hidden"
         >
-          DROP THE BEAT.
-          <span className="text-neon-gradient mt-1 block">RIGHT AT MIDNIGHT.</span>
-        </motion.h1>
-
-        {/* Supporting text */}
-        <motion.p
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.12 }}
-          className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-white/68 sm:text-lg"
-        >
-          Pick your song. Choose your moment. Let the beat drop exactly when the New Year begins.
-        </motion.p>
-
-        {/* CTAs */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.18 }}
-          className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row"
-        >
-          <button
-            type="button"
-            onClick={onChooseSong}
-            className="group inline-flex w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#8B5CF6] via-[#a855f7] to-[#FF2D95] px-7 py-4 font-display text-base font-bold text-white shadow-[0_12px_40px_-8px_rgba(139,92,246,0.65)] transition-all duration-200 hover:scale-[1.02] hover:shadow-[0_16px_48px_-6px_rgba(255,45,149,0.55)] active:scale-[0.99] sm:w-auto"
-          >
-            <Upload className="h-5 w-5 transition-transform group-hover:-translate-y-0.5" />
-            <span>{hasSong ? 'Edit Your Song & Drop' : 'Choose Your Song'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onTryDemo}
-            disabled={isDemoLoading}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-[#00E5FF]/35 bg-[#00E5FF]/[0.07] px-7 py-4 font-display text-base font-semibold text-[#d6fbff] backdrop-blur-md transition-all duration-200 hover:border-[#00E5FF]/70 hover:bg-[#00E5FF]/[0.14] disabled:opacity-60 sm:w-auto"
-          >
-            <Sparkles className={`h-4.5 w-4.5 text-[#00E5FF] ${isDemoLoading ? 'animate-spin' : ''}`} />
-            <span>{isDemoLoading ? 'Synthesizing Demo...' : 'Try a Demo'}</span>
-          </button>
-        </motion.div>
-
-        {/* Live countdown to next New Year + animated audio waveform */}
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, delay: 0.26 }}
-          className="glass-panel-glow mx-auto mt-12 rounded-3xl p-5 sm:p-8"
-        >
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-white/60">
-            <span className="inline-flex items-center gap-2 font-medium uppercase tracking-[0.16em] text-[#00E5FF]">
-              <span className="h-2 w-2 rounded-full bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]" />
-              Countdown to {nyeYear}
+          <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3">
+            <span className="inline-flex items-center gap-2 font-mono-tabular text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--md-gold)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--md-gold)]" aria-hidden="true" />
+              New Year {nyeYear}
             </span>
-            <span className="font-mono-tabular text-white/50">{timezone}</span>
+            <span className="font-mono-tabular text-[11px] text-[var(--md-text-muted)]">
+              {timezone}
+            </span>
           </div>
 
-          <HeroCountdownDigits
-            nyeEpochMs={nyeEpochMs}
-            clockOffsetMs={clockOffsetMs}
-            tickEnabled={tickEnabled}
-          />
+          <div className="px-5 pb-5 pt-6">
+            <HeroCountdownDigits
+              nyeEpochMs={nyeEpochMs}
+              clockOffsetMs={clockOffsetMs}
+              tickEnabled={tickEnabled}
+            />
 
-          <div className="mt-9 border-t border-white/[0.08] pt-8">
-            <HeroWaveform envelope={envelope} />
+            <div className="mt-6 border-t border-[var(--md-border)] pt-5">
+              <ChronographTimeline envelope={envelope} resolvedTheme={resolvedTheme} />
+            </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-white/45">
-            <ChevronDown className="h-3.5 w-3.5" />
-            <span>Follow the 5 steps below to lock in your midnight moment</span>
+          <div className="flex items-center justify-between border-t border-[var(--md-border)] bg-[var(--md-surface-well)] px-5 py-2.5 font-mono-tabular text-[11px] text-[var(--md-text-muted)]">
+            <span>Target · Jan 1, {nyeYear} 00:00:00.000</span>
+            <span>±10 ms edit step</span>
           </div>
         </motion.div>
       </div>
