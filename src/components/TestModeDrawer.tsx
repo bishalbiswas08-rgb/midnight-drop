@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, FlaskConical, Sparkles, CalendarClock, Play } from 'lucide-react';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 import { formatDurationMs } from '../utils/time';
 
 interface TestModeDrawerProps {
@@ -25,6 +26,7 @@ export function TestModeDrawer({
   onStartTest,
   onOpenCustomEvent,
 }: TestModeDrawerProps) {
+  const closeBtnRef = useModalBehavior(open, onClose);
   return (
     <AnimatePresence>
       {open && (
@@ -46,6 +48,7 @@ export function TestModeDrawer({
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               className="absolute right-4 top-4 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-white/70 hover:text-white"

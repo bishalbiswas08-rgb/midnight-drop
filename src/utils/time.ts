@@ -104,6 +104,17 @@ export function detectLocalTimezone(): string {
   }
 }
 
+/** Validate an IANA timezone identifier without throwing. */
+export function isValidTimezone(timeZone: string): boolean {
+  if (!timeZone || typeof timeZone !== 'string') return false;
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Extract wall-clock date/time components for a UTC epoch ms in a given IANA timezone.
  */
@@ -115,8 +126,9 @@ function getZonedParts(epochMs: number, timeZone: string): {
   minute: number;
   second: number;
 } {
+  const safeZone = isValidTimezone(timeZone) ? timeZone : 'UTC';
   const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
+    timeZone: safeZone,
     hour12: false,
     year: 'numeric',
     month: '2-digit',
@@ -183,6 +195,15 @@ export function parseLocalDateTimeInZone(value: string, timeZone: string): numbe
   const second = m[6] ? Number(m[6]) : 0;
   const ms = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  // Reject impossible calendar dates (e.g. Feb 30, Apr 31) instead of silently rolling over.
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
     return null;
   }
   return zonedWallTimeToEpochMs(year, month, day, hour, minute, second, ms, timeZone);

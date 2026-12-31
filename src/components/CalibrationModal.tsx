@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Volume2, RotateCcw, Check } from 'lucide-react';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 import { audioEngine } from '../services/audioEngine';
 import type { LatencyMode } from '../types/midnight';
 
@@ -14,10 +15,10 @@ interface CalibrationModalProps {
 }
 
 /**
- * Interactive audio-visual metronome calibration tool.
- * Flashes a visual ring while firing a crisp scheduled click via Web Audio.
- * Users can tap "TAP ON SOUND" repeatedly to measure perceived Bluetooth/speaker delay,
- * or dial the slider directly — with explicit anti-double-counting mode selection.
+ * Interactive audio-visual phase calibration tool.
+ * Fires a Web Audio click at t = 0 and flashes the cyan ring after `draftMs` delay.
+ * When `draftMs` matches your Bluetooth/speaker codec latency, the click you hear
+ * aligns directly with the ring flash — avoiding human reaction-time bias.
  */
 export function CalibrationModal({
   open,
@@ -32,9 +33,26 @@ export function CalibrationModal({
   const [draftMode, setDraftMode] = useState<LatencyMode>(latencyMode);
   const [draftMs, setDraftMs] = useState<number>(manualLatencyMs);
   const [tapSamples, setTapSamples] = useState<number[]>([]);
-  const lastBeatPerfRef = useRef<number>(0);
+
+  const draftMsRef = useRef(draftMs);
+  draftMsRef.current = draftMs;
+  const lastAudioPerfRef = useRef<number>(0);
   const beatCountRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
+  const timeoutsRef = useRef<Set<number>>(new Set());
+
+  const handleClose = useCallback(() => {
+    setRunning(false);
+    setFlash(false);
+    onClose();
+  }, [onClose]);
+
+  const closeBtnRef = useModalBehavior(open, handleClose);
+
+  const clearScheduledTimeouts = useCallback(() => {
+    timeoutsRef.current.forEach((id) => window.clearTimeout(id));
+    timeoutsRef.current.clear();
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -43,8 +61,10 @@ export function CalibrationModal({
       setTapSamples([]);
     } else {
       setRunning(false);
+      setFlash(false);
+      clearScheduledTimeouts();
     }
-  }, [open, latencyMode, manualLatencyMs]);
+  }, [open, latencyMode, manualLatencyMs, clearScheduledTimeouts]);
 
   useEffect(() => {
     if (!running || !open) {
@@ -52,55 +72,83 @@ export function CalibrationModal({
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      clearScheduledTimeouts();
+      setFlash(false);
       return;
     }
 
+    let cancelled = false;
+
     const triggerPulse = () => {
+      if (cancelled) return;
       const isAccent = beatCountRef.current % 4 === 0;
       beatCountRef.current += 1;
-      lastBeatPerfRef.current = performance.now();
-      setFlash(true);
+      lastAudioPerfRef.current = performance.now();
+      const visualDelayMs = Math.max(0, Math.min(1000, draftMsRef.current));
+
       try {
         audioEngine.playCalibrationClick(isAccent);
       } catch {
-        // Ignore if context locked
+        // Ignore if context is suspended/locked
       }
-      window.setTimeout(() => setFlash(false), 110);
+
+      const showFlash = () => {
+        if (cancelled) return;
+        setFlash(true);
+        const offId = window.setTimeout(() => {
+          timeoutsRef.current.delete(offId);
+          if (!cancelled) setFlash(false);
+        }, 110);
+        timeoutsRef.current.add(offId);
+      };
+
+      if (visualDelayMs === 0) {
+        showFlash();
+      } else {
+        const delayId = window.setTimeout(() => {
+          timeoutsRef.current.delete(delayId);
+          showFlash();
+        }, visualDelayMs);
+        timeoutsRef.current.add(delayId);
+      }
     };
 
     void audioEngine.resumeContext().then(() => {
+      if (cancelled) return;
       triggerPulse();
-      timerRef.current = window.setInterval(triggerPulse, 800);
+      timerRef.current = window.setInterval(triggerPulse, 850);
+    }).catch(() => {
+      if (!cancelled) setRunning(false);
     });
 
     return () => {
+      cancelled = true;
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      clearScheduledTimeouts();
+      setFlash(false);
     };
-  }, [running, open]);
+  }, [running, open, clearScheduledTimeouts]);
 
   const handleTap = () => {
-    if (!running || lastBeatPerfRef.current <= 0) return;
-    const rawDelta = performance.now() - lastBeatPerfRef.current;
-    // Only accept reasonable human tap delays (0..500ms after visual pulse)
-    if (rawDelta >= 0 && rawDelta <= 500) {
-      const next = [...tapSamples.slice(-7), Math.round(rawDelta)];
-      setTapSamples(next);
-      // Estimate latency by trimming extreme outliers if enough samples exist
-      if (next.length >= 2) {
-        const sorted = [...next].sort((a, b) => a - b);
-        const mid = sorted[Math.floor(sorted.length / 2)];
-        // Note: tap reaction time isn't pure codec delay, so gently remind user
-        setDraftMs(Math.max(0, Math.min(800, Math.round(mid))));
-      }
+    if (!running || lastAudioPerfRef.current <= 0) return;
+    const rawDelta = performance.now() - lastAudioPerfRef.current;
+    if (rawDelta >= 0 && rawDelta <= 700) {
+      setTapSamples((prev) => [...prev.slice(-7), Math.round(rawDelta)]);
     }
   };
 
+  const medianTapMs = (() => {
+    if (tapSamples.length === 0) return null;
+    const sorted = [...tapSamples].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  })();
+
   const handleSave = () => {
     setRunning(false);
-    onApply(draftMode, draftMs);
+    onApply(draftMode, Math.max(0, Math.min(2000, Math.round(draftMs))));
     onClose();
   };
 
@@ -114,10 +162,7 @@ export function CalibrationModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
-          onClick={() => {
-            setRunning(false);
-            onClose();
-          }}
+          onClick={handleClose}
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 12 }}
@@ -130,11 +175,9 @@ export function CalibrationModal({
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              ref={closeBtnRef}
               type="button"
-              onClick={() => {
-                setRunning(false);
-                onClose();
-              }}
+              onClick={handleClose}
               className="absolute right-4 top-4 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-white/70 hover:text-white"
               aria-label="Close calibration modal"
             >
@@ -148,9 +191,9 @@ export function CalibrationModal({
               Dial in audio output delay
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-white/60">
-              Start the pulse below and check whether the click lines up with the cyan ring flash.
-              Bluetooth headphones typically need <strong className="text-white">60–220 ms</strong>;
-              wired speakers usually need <strong className="text-white">0–20 ms</strong>.
+              Start the pulse below and slide the offset until the click you <strong className="text-white">hear</strong>{' '}
+              lines up with the cyan ring flash (flash is delayed by your offset). Bluetooth typically
+              needs <strong className="text-white">60–220 ms</strong>; wired speakers <strong className="text-white">0–20 ms</strong>.
             </p>
 
             {/* Pulse visual */}
@@ -193,14 +236,16 @@ export function CalibrationModal({
                   onClick={handleTap}
                   className="rounded-xl border border-white/20 bg-white/[0.07] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.15] disabled:opacity-40"
                 >
-                  Tap When You Hear It
+                  Tap On Sound (Reference)
                 </button>
               </div>
 
-              {tapSamples.length > 0 && (
-                <p className="font-mono-tabular text-[11px] text-white/55">
-                  Recent taps: {tapSamples.map((v) => `${v}ms`).join(' · ')}
-                  <span className="ml-1 text-white/40">(includes reaction time — fine-tune with Test Mode!)</span>
+              {medianTapMs !== null && (
+                <p className="px-4 text-center font-mono-tabular text-[11px] text-white/55">
+                  Median tap: <strong className="text-white">{medianTapMs} ms</strong> ({tapSamples.length} taps)
+                  <span className="ml-1 block text-white/40">
+                    Raw tap includes ~150–250 ms human reaction time — align the flash &amp; click by ear/eye for best accuracy.
+                  </span>
                 </p>
               )}
             </div>
@@ -213,6 +258,7 @@ export function CalibrationModal({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
+                  aria-pressed={draftMode === 'auto-plus-manual'}
                   onClick={() => setDraftMode('auto-plus-manual')}
                   className={`rounded-xl border p-3 text-left text-xs transition-all ${
                     draftMode === 'auto-plus-manual'
@@ -227,6 +273,7 @@ export function CalibrationModal({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={draftMode === 'manual-only'}
                   onClick={() => setDraftMode('manual-only')}
                   className={`rounded-xl border p-3 text-left text-xs transition-all ${
                     draftMode === 'manual-only'
@@ -242,25 +289,43 @@ export function CalibrationModal({
               </div>
             </div>
 
-            {/* Slider */}
+            {/* Slider + exact numeric input */}
             <div className="mt-5">
-              <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="text-white/75">
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="calib-latency-input" className="text-white/75">
                   {draftMode === 'manual-only' ? 'Total manual latency' : 'Extra unmeasured delay'}
-                </span>
-                <span className="font-mono-tabular font-bold text-[#00E5FF]">{draftMs} ms</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="calib-latency-input"
+                    type="number"
+                    min={0}
+                    max={2000}
+                    step={5}
+                    value={draftMs}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) {
+                        setDraftMs(Math.max(0, Math.min(2000, Math.round(val))));
+                      }
+                    }}
+                    className="font-mono-tabular w-20 rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-right text-xs font-bold text-[#00E5FF] outline-none focus:border-[#00E5FF]"
+                  />
+                  <span className="font-mono-tabular text-white/50">ms</span>
+                </div>
               </div>
               <input
                 type="range"
                 min={0}
-                max={600}
+                max={1000}
                 step={5}
-                value={draftMs}
+                value={Math.min(1000, draftMs)}
                 onChange={(e) => setDraftMs(Number(e.target.value))}
+                aria-label="Calibration latency offset in milliseconds"
                 className="neon-range w-full"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {[0, 20, 60, 120, 180, 250].map((preset) => (
+                {[0, 20, 60, 120, 180, 250, 400].map((preset) => (
                   <button
                     key={preset}
                     type="button"

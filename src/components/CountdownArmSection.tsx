@@ -14,12 +14,14 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useClockTick } from '../hooks/useClockTick';
 import type {
   AppPhase,
   AudioLatencyInfo,
   ClockSyncState,
   SongMetadata,
 } from '../types/midnight';
+import type { WakeLockStatus } from '../hooks/useWakeLock';
 import {
   formatClockMs,
   formatDateTimeInZone,
@@ -32,16 +34,17 @@ interface CountdownArmSectionProps {
   dropMs: number;
   targetEpochMs: number;
   targetLabel: string;
+  isTargetValid: boolean;
   playbackStartEpochMs: number;
   timezone: string;
-  nowMs: number;
-  phase: AppPhase;
+  clockOffsetMs: number;
+  isCelebrating: boolean;
   isArmed: boolean;
   audioState: AudioContextState | 'uninitialized';
   clockSync: ClockSyncState;
   latencyInfo: AudioLatencyInfo;
   driftMs: number | null;
-  wakeLockStatus: 'active' | 'unsupported' | 'inactive' | 'error';
+  wakeLockStatus: WakeLockStatus;
   volume: number;
   muted: boolean;
   onChangeVolume: (v: number) => void;
@@ -52,8 +55,6 @@ interface CountdownArmSectionProps {
   onResumeAudio: () => void;
   onEnterFullscreen: () => void;
   isFullscreen: boolean;
-  isFinalTenSeconds: boolean;
-  finalTenValue: number;
 }
 
 function CountdownReadout({
@@ -108,10 +109,11 @@ export function CountdownArmSection({
   dropMs,
   targetEpochMs,
   targetLabel,
+  isTargetValid,
   playbackStartEpochMs,
   timezone,
-  nowMs,
-  phase,
+  clockOffsetMs,
+  isCelebrating,
   isArmed,
   audioState,
   clockSync,
@@ -128,13 +130,26 @@ export function CountdownArmSection({
   onResumeAudio,
   onEnterFullscreen,
   isFullscreen,
-  isFinalTenSeconds,
-  finalTenValue,
 }: CountdownArmSectionProps) {
+  const nowMs = useClockTick(33, clockOffsetMs, !isCelebrating);
   const msUntilStart = playbackStartEpochMs - nowMs;
   const msUntilTarget = targetEpochMs - nowMs;
-  const hasStartPassed = msUntilStart <= 0 && msUntilTarget > 0;
-  const hasTargetPassed = msUntilTarget <= 0;
+  const phase: AppPhase = isCelebrating
+    ? 'celebrating'
+    : isArmed
+      ? msUntilStart <= 0
+        ? 'armed-playing'
+        : 'armed-waiting'
+      : !isTargetValid || msUntilTarget <= 0
+        ? 'target-passed'
+        : msUntilStart <= 0
+          ? 'late-missed-start'
+          : 'idle';
+
+  const hasStartPassed = isTargetValid && msUntilStart <= 0 && msUntilTarget > 0;
+  const hasTargetPassed = !isTargetValid || msUntilTarget <= 0;
+  const isFinalTenSeconds = isArmed && !isCelebrating && msUntilTarget > 0 && msUntilTarget <= 10000;
+  const finalTenValue = Math.max(1, Math.min(10, Math.ceil(msUntilTarget / 1000)));
   const currentMissedOffsetMs = Math.max(0, nowMs - playbackStartEpochMs);
   const canJumpIn = Boolean(song && hasStartPassed && currentMissedOffsetMs < song.durationMs - 500);
 
@@ -179,7 +194,7 @@ export function CountdownArmSection({
     },
   ];
 
-  const canArm = Boolean(song && !hasTargetPassed);
+  const canArm = Boolean(song && isTargetValid && !hasTargetPassed);
 
   return (
     <section id="step-arm" className="scroll-mt-32 px-4 pb-20 pt-8 sm:px-6 sm:pb-24 sm:pt-10">
@@ -211,6 +226,7 @@ export function CountdownArmSection({
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
+              role="alert"
               className="mb-4 flex flex-col gap-3 rounded-2xl border border-red-400/50 bg-red-500/15 p-4 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="flex items-start gap-3">
@@ -312,9 +328,11 @@ export function CountdownArmSection({
                   ? 'LIVE — Song Playing in Sync'
                   : phase === 'armed-waiting'
                     ? 'ARMED — Waiting for Start Time'
-                    : hasTargetPassed
-                      ? 'Target Time Passed'
-                      : 'Standby — Ready to Arm'}
+                    : !isTargetValid
+                      ? 'Invalid Target Date & Time'
+                      : hasTargetPassed
+                        ? 'Target Time Passed'
+                        : 'Standby — Ready to Arm'}
               </span>
               {driftMs !== null && isArmed && (
                 <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-mono-tabular text-[10px] text-white/60">
@@ -341,22 +359,30 @@ export function CountdownArmSection({
                     : 'Time Until Song Starts'
               }
               remainingMs={
-                phase === 'armed-playing'
-                  ? Math.max(0, Math.min(song?.durationMs ?? Infinity, nowMs - playbackStartEpochMs))
-                  : msUntilStart
+                !isTargetValid
+                  ? 0
+                  : phase === 'armed-playing'
+                    ? Math.max(0, Math.min(song?.durationMs ?? Infinity, nowMs - playbackStartEpochMs))
+                    : msUntilStart
               }
               accent="cyan"
               subtitle={
-                phase === 'armed-playing'
-                  ? `Drop hits right at ${formatDurationMs(dropMs)}`
-                  : `Starts ${formatDateTimeInZone(playbackStartEpochMs, timezone, { includeMs: true })}`
+                !isTargetValid
+                  ? 'Fix target date/time in Step 3'
+                  : phase === 'armed-playing'
+                    ? `Drop hits right at ${formatDurationMs(dropMs)}`
+                    : `Starts ${formatDateTimeInZone(playbackStartEpochMs, timezone, { includeMs: true })}`
               }
             />
             <CountdownReadout
               label={`Time Until ${targetLabel}`}
-              remainingMs={msUntilTarget}
+              remainingMs={isTargetValid ? msUntilTarget : 0}
               accent="pink"
-              subtitle={`Target ${formatDateTimeInZone(targetEpochMs, timezone, { includeMs: false })}`}
+              subtitle={
+                isTargetValid
+                  ? `Target ${formatDateTimeInZone(targetEpochMs, timezone, { includeMs: false })}`
+                  : 'Waiting for valid target'
+              }
             />
           </div>
 

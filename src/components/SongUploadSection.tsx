@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Upload,
@@ -32,7 +32,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function SongUploadSection({
+export const SongUploadSection = memo(function SongUploadSection({
   song,
   estimatedBpm,
   isDecoding,
@@ -122,6 +122,7 @@ export function SongUploadSection({
             onClick={() => fileInputRef.current?.click()}
             role="button"
             tabIndex={0}
+            aria-busy={isDecoding || isDemoLoading}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -153,7 +154,7 @@ export function SongUploadSection({
                   {isDragging ? 'Release to load your song' : 'Drag & drop your song here'}
                 </p>
                 <p className="mt-2 max-w-md text-sm text-white/60">
-                  Or click to browse MP3, WAV, M4A, OGG, AAC, FLAC, or any browser-supported audio file.
+                  Or click to browse MP3, WAV, M4A, OGG, AAC, FLAC, or WebM audio (up to 200 MB).
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <span className="rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-[#8B5CF6]/40">
@@ -201,7 +202,7 @@ export function SongUploadSection({
                   </div>
                 )}
                 {song.isDemo && (
-                  <span className="absolute bottom-1.5 left-1.5 rounded-md bg-[#050508]/85 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold uppercase tracking-wider text-[#00E5FF]">
+                  <span className="absolute left-1.5 top-1.5 rounded-md bg-[#050508]/85 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold uppercase tracking-wider text-[#00E5FF]">
                     DEMO
                   </span>
                 )}
@@ -284,4 +285,4 @@ export function SongUploadSection({
       </div>
     </section>
   );
-}
+});

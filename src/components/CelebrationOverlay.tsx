@@ -69,6 +69,8 @@ interface Shockwave {
 }
 
 const PALETTE = ['#00E5FF', '#8B5CF6', '#FF2D95', '#FDE047', '#FFFFFF', '#A855F7', '#38BDF8'];
+const MAX_SPARKS = 550;
+const MAX_SHOCKWAVES = 20;
 
 export function CelebrationOverlay({
   open,
@@ -85,14 +87,31 @@ export function CelebrationOverlay({
   currentDropMs,
 }: CelebrationOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [bassEnergy, setBassEnergy] = useState(0);
-  const [beatFlash, setBeatFlash] = useState(0);
+  const headlineRef = useRef<HTMLHeadingElement | null>(null);
+  const exitBtnRef = useRef<HTMLButtonElement | null>(null);
   const [initialBurst, setInitialBurst] = useState(false);
+
+  // Lock body scroll and focus exit button when celebration opens
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusId = window.setTimeout(() => exitBtnRef.current?.focus(), 0);
+    return () => {
+      window.clearTimeout(focusId);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setInitialBurst(false);
+      return;
+    }
     setInitialBurst(true);
-    const t = window.setTimeout(() => setInitialBurst(false), 950);
+    const t = window.setTimeout(() => setInitialBurst(false), 900);
     return () => window.clearTimeout(t);
   }, [open]);
 
@@ -128,7 +147,8 @@ export function CelebrationOverlay({
     };
 
     const explode = (x: number, y: number, color: string, power = 1) => {
-      const count = prefersReduced ? 18 : Math.min(95, Math.floor(42 + power * 36));
+      if (sparks.length > MAX_SPARKS - 40) return;
+      const count = prefersReduced ? 18 : Math.min(85, Math.floor(38 + power * 32));
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
         const speed = (1.6 + Math.random() * 5.2) * power;
@@ -144,14 +164,16 @@ export function CelebrationOverlay({
           gravity: 0.055 + Math.random() * 0.025,
         });
       }
-      shockwaves.push({
-        x,
-        y,
-        radius: 12,
-        maxRadius: 120 + power * 140,
-        alpha: 0.8,
-        color,
-      });
+      if (shockwaves.length < MAX_SHOCKWAVES) {
+        shockwaves.push({
+          x,
+          y,
+          radius: 12,
+          maxRadius: 120 + power * 140,
+          alpha: 0.8,
+          color,
+        });
+      }
     };
 
     const launchRocket = (power = 1) => {
@@ -204,21 +226,19 @@ export function CelebrationOverlay({
     const render = () => {
       frame += 1;
       const metrics = audioEngine.getRealTimeMetrics();
-      if (frame % 2 === 0) {
-        setBassEnergy(metrics.bass);
-      }
 
       if (metrics.isBeat && !prefersReduced) {
         flashDecay = Math.max(flashDecay, 0.45 + metrics.beatStrength * 0.55);
-        setBeatFlash(flashDecay);
-        shockwaves.push({
-          x: width / 2,
-          y: height / 2,
-          radius: 40,
-          maxRadius: Math.min(width, height) * (0.45 + metrics.beatStrength * 0.4),
-          alpha: 0.35 + metrics.beatStrength * 0.3,
-          color: metrics.bass > 0.65 ? '#FF2D95' : '#00E5FF',
-        });
+        if (shockwaves.length < MAX_SHOCKWAVES) {
+          shockwaves.push({
+            x: width / 2,
+            y: height / 2,
+            radius: 40,
+            maxRadius: Math.min(width, height) * (0.45 + metrics.beatStrength * 0.4),
+            alpha: 0.35 + metrics.beatStrength * 0.3,
+            color: metrics.bass > 0.65 ? '#FF2D95' : '#00E5FF',
+          });
+        }
         if (rockets.length < 7) {
           launchRocket(0.9 + metrics.beatStrength * 0.45);
         }
@@ -227,7 +247,13 @@ export function CelebrationOverlay({
         }
       } else {
         flashDecay *= 0.91;
-        if (frame % 3 === 0) setBeatFlash(flashDecay);
+      }
+
+      // Mutate headline transform/glow directly to avoid 30fps React re-renders
+      if (headlineRef.current && !prefersReduced) {
+        const scale = 1 + metrics.bass * 0.08 + flashDecay * 0.05;
+        headlineRef.current.style.transform = `scale(${scale.toFixed(4)})`;
+        headlineRef.current.style.textShadow = `0 0 ${Math.round(24 + metrics.bass * 45)}px rgba(0,229,255,0.85), 0 0 ${Math.round(48 + flashDecay * 55)}px rgba(255,45,149,0.75)`;
       }
 
       // Soft motion trail clear
@@ -407,17 +433,13 @@ export function CelebrationOverlay({
             </motion.div>
 
             <motion.h1
+              ref={headlineRef}
               initial={{ scale: 0.72, opacity: 0 }}
-              animate={{
-                scale: 1 + bassEnergy * 0.08 + beatFlash * 0.05,
-                opacity: 1,
-              }}
+              animate={{ scale: 1, opacity: 1 }}
               transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-              className="font-display max-w-5xl text-5xl font-bold leading-[0.98] tracking-[-0.03em] text-white sm:text-7xl lg:text-8xl"
+              className="font-display max-w-5xl text-5xl font-bold leading-[0.98] tracking-[-0.03em] text-white will-change-transform sm:text-7xl lg:text-8xl"
               style={{
-                textShadow: `0 0 ${24 + bassEnergy * 45}px rgba(0,229,255,0.85), 0 0 ${
-                  48 + beatFlash * 55
-                }px rgba(255,45,149,0.75)`,
+                textShadow: '0 0 28px rgba(0,229,255,0.8), 0 0 52px rgba(255,45,149,0.7)',
               }}
             >
               {headline}
@@ -433,6 +455,7 @@ export function CelebrationOverlay({
             <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <button
+                  ref={exitBtnRef}
                   type="button"
                   onClick={onExit}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/[0.15]"
@@ -483,11 +506,12 @@ export function CelebrationOverlay({
                   <SlidersHorizontal className="h-3 w-3 text-[#00E5FF]" />
                   Fine-tune drop ({(currentDropMs / 1000).toFixed(3)}s):
                 </span>
+                {/* Playback start = Target - dropMs - latency: larger dropMs starts song earlier (fixes late drop). */}
                 {[
-                  { delta: -50, label: 'Late? −50ms' },
-                  { delta: -20, label: '−20ms' },
+                  { delta: 50, label: 'Late? +50ms' },
                   { delta: 20, label: '+20ms' },
-                  { delta: 50, label: 'Early? +50ms' },
+                  { delta: -20, label: '−20ms' },
+                  { delta: -50, label: 'Early? −50ms' },
                 ].map((b) => (
                   <button
                     key={b.delta}

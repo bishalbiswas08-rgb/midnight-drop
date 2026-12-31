@@ -34,7 +34,10 @@ export function StepIndicator({
           : 0;
 
   return (
-    <div className="sticky top-16 z-30 border-b border-white/[0.05] bg-[#050508]/65 backdrop-blur-lg">
+    <nav
+      aria-label="Setup steps"
+      className="sticky top-16 z-30 border-b border-white/[0.05] bg-[#050508]/70 backdrop-blur-lg"
+    >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:gap-2 sm:px-6 sm:py-2.5 [&::-webkit-scrollbar]:hidden">
         {steps.map((step, i) => {
           const Icon = step.icon;
@@ -44,6 +47,7 @@ export function StepIndicator({
               key={step.num}
               type="button"
               onClick={() => onJumpTo(step.id)}
+              aria-current={isCurrent ? 'step' : undefined}
               className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs ${
                 isCurrent
                   ? 'border-[#00E5FF]/50 bg-[#00E5FF]/12 text-white shadow-[0_0_16px_rgba(0,229,255,0.2)]'
@@ -69,6 +73,6 @@ export function StepIndicator({
           );
         })}
       </div>
-    </div>
+    </nav>
   );
 }

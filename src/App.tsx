@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { AmbientBackground } from './components/AmbientBackground';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
@@ -12,6 +11,8 @@ import { HowItWorksModal } from './components/HowItWorksModal';
 import { TestModeDrawer } from './components/TestModeDrawer';
 import { CalibrationModal } from './components/CalibrationModal';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
+import { Toast, type ToastMessage } from './components/Toast';
+import { useWakeLock } from './hooks/useWakeLock';
 import { audioEngine } from './services/audioEngine';
 import { syncWithTimeServer } from './services/clockSync';
 import { analyzeBeatDrops } from './utils/beatDropDetector';
@@ -34,7 +35,6 @@ import {
   parseLocalDateTimeInZone,
 } from './utils/time';
 import type {
-  AppPhase,
   AudioAnalysisResult,
   ClockSyncState,
   LatencyMode,
@@ -43,13 +43,16 @@ import type {
   TargetMode,
 } from './types/midnight';
 
-interface WakeLockSentinelLike {
-  released: boolean;
-  release: () => Promise<void>;
-  addEventListener?: (type: string, listener: () => void) => void;
+interface ArmedSnapshot {
+  targetEpochMs: number;
+  playbackStartEpochMs: number;
+  targetLabel: string;
+  celebrationHeadline: string;
+  targetMode: TargetMode;
 }
 
 const SUPPORTED_EXT_RE = /\.(mp3|wav|wave|m4a|mp4|aac|ogg|oga|opus|flac|webm|weba|aiff|aif)$/i;
+const MAX_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB safety guard for in-browser decoding
 
 export function App() {
   const localTimezone = useMemo(() => detectLocalTimezone(), []);
@@ -72,6 +75,9 @@ export function App() {
   // Test mode active target
   const [testTargetEpochMs, setTestTargetEpochMs] = useState<number | null>(null);
   const [lastTestDurationSec, setLastTestDurationSec] = useState<15 | 30 | 60>(15);
+  const previousTargetModeRef = useRef<Exclude<TargetMode, 'test'>>(
+    initialPrefs.targetMode === 'custom-event' ? 'custom-event' : 'new-year'
+  );
 
   // Song & DSP state
   const [song, setSong] = useState<SongMetadata | null>(null);
@@ -98,47 +104,60 @@ export function App() {
     lastSyncedAtMs: null,
     error: null,
   });
+  const clockOffsetMs = clockSync.status === 'synced' ? clockSync.offsetMs : 0;
   const clockOffsetRef = useRef(0);
-  clockOffsetRef.current = clockSync.status === 'synced' ? clockSync.offsetMs : 0;
+  clockOffsetRef.current = clockOffsetMs;
 
-  const [isArmed, setIsArmed] = useState(false);
+  // Frozen snapshot captured on Arm / Start Test so midnight rollover never shifts targetEpochMs
+  const [armedSnapshot, setArmedSnapshot] = useState<ArmedSnapshot | null>(null);
+  const isArmed = armedSnapshot !== null;
   const [isCelebrating, setIsCelebrating] = useState(false);
-  const [celebrationIsTest, setCelebrationIsTest] = useState(false);
+  const [celebrationMeta, setCelebrationMeta] = useState<{
+    headline: string;
+    isTest: boolean;
+  } | null>(null);
   const [driftMs, setDriftMs] = useState<number | null>(null);
-  const [wakeLockStatus, setWakeLockStatus] = useState<
-    'active' | 'unsupported' | 'inactive' | 'error'
-  >(() =>
-    typeof navigator !== 'undefined' && 'wakeLock' in navigator ? 'inactive' : 'unsupported'
-  );
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
-  // Live clock tick
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const { wakeLockStatus, acquireWakeLock, releaseWakeLock } = useWakeLock();
+
+  // Slow 1-second boundary clock in App so heavy sections stay idle (33ms ticks live inside countdown components)
+  const [coarseNowMs, setCoarseNowMs] = useState<number>(() => Date.now());
 
   // Modals & UI chrome
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
   const [isTestDrawerOpen, setIsTestDrawerOpen] = useState(false);
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [toast, setToast] = useState<{ id: number; message: string; tone: 'info' | 'success' | 'warn' } | null>(
-    null
-  );
+  const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Refs for scheduler loop
+  // Refs for cancellation & scheduler lifecycle
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const artworkUrlRef = useRef<string | null>(null);
   const committedWindowRef = useRef(false);
   const scheduledAnchorRef = useRef<{ epochMs: number; ctxTime: number } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const loadRunIdRef = useRef(0);
   const analysisRunIdRef = useRef(0);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+  const songDurationMsRef = useRef(0);
+  songDurationMsRef.current = song?.durationMs ?? 0;
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
 
   const showToast = useCallback((message: string, tone: 'info' | 'success' | 'warn' = 'info') => {
-    const id = Date.now();
+    const id = Date.now() + Math.floor(Math.random() * 1000);
     setToast({ id, message, tone });
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 3600);
+    }, 3800);
   }, []);
 
   const syncedNowMs = useCallback(() => Date.now() + clockOffsetRef.current, []);
@@ -183,102 +202,77 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Close open modals cleanly with Escape key
+  // Coarse 1s clock tick only for boundary checks (past target / midnight rollover)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (isHowItWorksOpen) setIsHowItWorksOpen(false);
-      else if (isTestDrawerOpen) setIsTestDrawerOpen(false);
-      else if (isCalibrationOpen) setIsCalibrationOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isHowItWorksOpen, isTestDrawerOpen, isCalibrationOpen]);
-
-  // Smooth live clock ticker (33ms ≈ 30fps for crisp millisecond updates with low overhead)
-  useEffect(() => {
+    setCoarseNowMs(syncedNowMs());
     const id = window.setInterval(() => {
-      setNowMs(syncedNowMs());
-    }, 33);
+      setCoarseNowMs(syncedNowMs());
+    }, 1000);
     return () => window.clearInterval(id);
-  }, [syncedNowMs]);
+  }, [syncedNowMs, clockOffsetMs]);
+
+  // Clean up blob URL, timers, audio engine, and in-flight analysis on unmount
+  useEffect(() => {
+    return () => {
+      analysisAbortRef.current?.abort();
+      audioEngine.stopAll();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      if (artworkUrlRef.current && artworkUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(artworkUrlRef.current);
+        artworkUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Run clock sync once silently on mount
-  const handleSyncClock = useCallback(async (silent = false) => {
-    setClockSync((prev) => ({ ...prev, status: 'syncing', error: null }));
-    const res = await syncWithTimeServer('/api/time', 5);
-    setClockSync(res);
-    if (!silent) {
-      if (res.status === 'synced') {
-        showToast(
-          `Clock synced (offset ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs.toFixed(1)} ms, ±${res.uncertaintyMs?.toFixed(1)} ms bound)`,
-          'success'
-        );
-      } else {
-        showToast('Time server unavailable — using local device clock.', 'warn');
+  const handleSyncClock = useCallback(
+    async (silent = false) => {
+      setClockSync((prev) => ({ ...prev, status: 'syncing', error: null }));
+      const res = await syncWithTimeServer('/api/time', 5);
+      setClockSync(res);
+      if (!silent) {
+        if (res.status === 'synced') {
+          showToast(
+            `Clock synced (offset ${res.offsetMs >= 0 ? '+' : ''}${res.offsetMs.toFixed(1)} ms, ±${res.uncertaintyMs?.toFixed(1)} ms bound)`,
+            'success'
+          );
+        } else {
+          showToast('Time server unavailable — using local device clock.', 'warn');
+        }
       }
-    }
-  }, [showToast]);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     void handleSyncClock(true);
   }, [handleSyncClock]);
 
-  // Wake Lock management
-  const acquireWakeLock = useCallback(async () => {
-    const nav = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
-    };
-    if (!nav.wakeLock) {
-      setWakeLockStatus('unsupported');
-      return;
-    }
-    try {
-      if (wakeLockRef.current && !wakeLockRef.current.released) {
-        setWakeLockStatus('active');
-        return;
-      }
-      const sentinel = await nav.wakeLock.request('screen');
-      wakeLockRef.current = sentinel;
-      setWakeLockStatus('active');
-      sentinel.addEventListener?.('release', () => {
-        if (wakeLockRef.current === sentinel) {
-          wakeLockRef.current = null;
-          setWakeLockStatus('inactive');
-        }
-      });
-    } catch {
-      setWakeLockStatus('error');
-    }
-  }, []);
-
-  const releaseWakeLock = useCallback(async () => {
-    if (wakeLockRef.current) {
-      try {
-        await wakeLockRef.current.release();
-      } catch {
-        // Ignore
-      }
-      wakeLockRef.current = null;
-    }
-    setWakeLockStatus((prev) => (prev === 'unsupported' ? 'unsupported' : 'inactive'));
-  }, []);
-
-  // Re-run beat drop analysis on current AudioBuffer
+  // Re-run beat drop analysis on current AudioBuffer (with AbortController cancellation)
   const runAnalysis = useCallback(
     async (buffer: AudioBuffer, preferredDropMs?: number) => {
+      analysisAbortRef.current?.abort();
+      const controller = new AbortController();
+      analysisAbortRef.current = controller;
+
       const runId = ++analysisRunIdRef.current;
       setIsAnalyzing(true);
       setAnalysisProgress(4);
       setAnalysisStage('Starting DSP analyzer...');
       try {
-        const result = await analyzeBeatDrops(buffer, (pct, stage) => {
-          if (analysisRunIdRef.current === runId) {
-            setAnalysisProgress(pct);
-            setAnalysisStage(stage);
-          }
-        });
-        if (analysisRunIdRef.current !== runId) return;
+        const result = await analyzeBeatDrops(
+          buffer,
+          (pct, stage) => {
+            if (analysisRunIdRef.current === runId && !controller.signal.aborted) {
+              setAnalysisProgress(pct);
+              setAnalysisStage(stage);
+            }
+          },
+          controller.signal
+        );
+        if (analysisRunIdRef.current !== runId || controller.signal.aborted) return;
         setAnalysis(result);
 
         if (typeof preferredDropMs === 'number' && preferredDropMs > 0) {
@@ -288,9 +282,13 @@ export function App() {
           setDropMs(result.candidates[0].timestampMs);
           void updateLastSongDropMs(result.candidates[0].timestampMs);
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         if (analysisRunIdRef.current === runId) {
-          showToast('Beat analysis failed — you can still pick a drop manually on the waveform.', 'warn');
+          showToast(
+            'Beat analysis failed — you can still pick a drop manually on the waveform.',
+            'warn'
+          );
         }
       } finally {
         if (analysisRunIdRef.current === runId) {
@@ -301,7 +299,7 @@ export function App() {
     [showToast]
   );
 
-  // Clean up artwork URL
+  // Clean up previous blob artwork URL
   const replaceArtworkUrl = useCallback((newUrl: string | null) => {
     if (artworkUrlRef.current && artworkUrlRef.current.startsWith('blob:')) {
       URL.revokeObjectURL(artworkUrlRef.current);
@@ -312,7 +310,7 @@ export function App() {
   // Disarm helper
   const disarmAll = useCallback(
     (stopAudio = true) => {
-      setIsArmed(false);
+      setArmedSnapshot(null);
       committedWindowRef.current = false;
       scheduledAnchorRef.current = null;
       setDriftMs(null);
@@ -325,7 +323,7 @@ export function App() {
     [releaseWakeLock]
   );
 
-  // Load any uploaded File or restored Blob
+  // Load any uploaded File or restored Blob (guarded against concurrent load races)
   const loadAudioBlob = useCallback(
     async (
       blob: Blob,
@@ -341,10 +339,13 @@ export function App() {
         scrollToDrop?: boolean;
       }
     ) => {
+      const loadId = ++loadRunIdRef.current;
+      analysisAbortRef.current?.abort();
       setUploadError(null);
       setIsDecoding(true);
       disarmAll(true);
       setIsCelebrating(false);
+      setCelebrationMeta(null);
       setTestTargetEpochMs(null);
 
       try {
@@ -359,6 +360,14 @@ export function App() {
               })
             : extractAudioMetadata(blob, fileName),
         ]);
+
+        // Ignore stale decode if a newer file was chosen while decoding
+        if (loadRunIdRef.current !== loadId) {
+          if (opts?.artworkUrlOverride?.startsWith('blob:')) {
+            URL.revokeObjectURL(opts.artworkUrlOverride);
+          }
+          return;
+        }
 
         let artworkUrl: string | null = opts?.artworkUrlOverride ?? null;
         if (!artworkUrl && tags.artworkBlob) {
@@ -383,7 +392,11 @@ export function App() {
         setSong(metadata);
         setAudioBuffer(decoded);
         setAnalysis(null);
-        setDropMs(opts?.preferredDropMs ?? Math.round(decoded.duration * 350));
+        setDropMs(
+          opts?.preferredDropMs !== undefined
+            ? clamp(opts.preferredDropMs, 0, metadata.durationMs)
+            : Math.round(decoded.duration * 350)
+        );
 
         if (!opts?.skipPersist) {
           void saveLastSong({
@@ -401,18 +414,23 @@ export function App() {
 
         if (opts?.scrollToDrop) {
           window.setTimeout(() => {
-            document.getElementById('step-drop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            document
+              .getElementById('step-drop')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 120);
         }
 
         void runAnalysis(decoded, opts?.preferredDropMs);
         showToast(`Loaded "${metadata.title}" — analyzing beat drops...`, 'success');
       } catch {
+        if (loadRunIdRef.current !== loadId) return;
         setUploadError(
           'This file could not be decoded as audio. Please upload a valid MP3, WAV, M4A, OGG, AAC, or FLAC file.'
         );
       } finally {
-        setIsDecoding(false);
+        if (loadRunIdRef.current === loadId) {
+          setIsDecoding(false);
+        }
       }
     },
     [disarmAll, replaceArtworkUrl, runAnalysis, showToast]
@@ -459,6 +477,12 @@ export function App() {
         setUploadError(`"${file.name}" appears to be empty (0 bytes).`);
         return;
       }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setUploadError(
+          `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(0)} MB. Please choose a file under 200 MB so browser audio decoding stays reliable.`
+        );
+        return;
+      }
       void loadAudioBlob(file, file.name, { scrollToDrop: true });
     },
     [loadAudioBlob]
@@ -487,6 +511,8 @@ export function App() {
   }, [isDemoLoading, loadAudioBlob, showToast]);
 
   const handleClearSong = useCallback(() => {
+    loadRunIdRef.current += 1;
+    analysisAbortRef.current?.abort();
     disarmAll(true);
     audioEngine.clearBuffer();
     replaceArtworkUrl(null);
@@ -495,53 +521,98 @@ export function App() {
     setAnalysis(null);
     setDropMs(0);
     setIsCelebrating(false);
+    setCelebrationMeta(null);
     setTestTargetEpochMs(null);
     void clearLastSong();
     showToast('Song removed.', 'info');
   }, [disarmAll, replaceArtworkUrl, showToast]);
 
-  const handleChangeDropMs = useCallback(
-    (nextMs: number) => {
-      const maxMs = song ? song.durationMs : 600000;
-      const clamped = clamp(Math.round(nextMs), 0, maxMs);
-      setDropMs(clamped);
-      void updateLastSongDropMs(clamped);
-    },
-    [song]
-  );
+  const handleChangeDropMs = useCallback((nextMs: number) => {
+    const maxMs = songDurationMsRef.current || 600_000;
+    const clamped = clamp(Math.round(nextMs), 0, maxMs);
+    setDropMs(clamped);
+    void updateLastSongDropMs(clamped);
+  }, []);
+
+  const handleReanalyze = useCallback(() => {
+    if (audioBuffer) void runAnalysis(audioBuffer);
+  }, [audioBuffer, runAnalysis]);
+
+  const handleRequestSong = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleJumpTo = useCallback((id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const handleChooseSongCta = useCallback(() => {
+    document.getElementById('step-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!song) {
+      window.setTimeout(() => fileInputRef.current?.click(), 380);
+    }
+  }, [song]);
 
   // Target calculations
+  const nyeMinuteBucket = Math.floor(coarseNowMs / 60_000);
   const nyeTarget = useMemo(() => {
-    // Re-evaluate only on day/minute boundaries or timezone change
-    return getNextNewYearTarget(nowMs, timezone);
+    return getNextNewYearTarget(coarseNowMs, timezone);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Math.floor(nowMs / 60000), timezone]);
+  }, [nyeMinuteBucket, timezone]);
 
-  const { targetEpochMs, targetLabel, celebrationHeadline } = useMemo(() => {
+  const liveTarget = useMemo(() => {
     if (targetMode === 'test' && testTargetEpochMs !== null) {
+      const cameFromCustom = previousTargetModeRef.current === 'custom-event';
+      const customTitle = customEventTitle.trim() || 'CELEBRATION TIME';
       return {
         targetEpochMs: testTargetEpochMs,
         targetLabel: 'Test Midnight',
-        celebrationHeadline: `HAPPY NEW YEAR ${nyeTarget.year}`,
+        celebrationHeadline: cameFromCustom
+          ? customTitle.toUpperCase()
+          : `HAPPY NEW YEAR ${nyeTarget.year}`,
+        isTargetValid: true,
+        targetValidationError: null as string | null,
       };
     }
     if (targetMode === 'custom-event') {
       const parsed = parseLocalDateTimeInZone(customEventDateTimeLocal, timezone);
-      const fallback = Date.now() + 10 * 60 * 1000;
-      const epoch = parsed ?? fallback;
       const title = customEventTitle.trim() || 'CELEBRATION TIME';
+      if (parsed === null) {
+        return {
+          targetEpochMs: 0,
+          targetLabel: title,
+          celebrationHeadline: title.toUpperCase(),
+          isTargetValid: false,
+          targetValidationError: 'Enter a valid calendar date and time.',
+        };
+      }
+      const isPast = parsed <= coarseNowMs;
       return {
-        targetEpochMs: epoch,
+        targetEpochMs: parsed,
         targetLabel: title,
         celebrationHeadline: title.toUpperCase(),
+        isTargetValid: true,
+        targetValidationError: isPast
+          ? 'This target time has passed — choose a future date and time.'
+          : null,
       };
     }
     return {
       targetEpochMs: nyeTarget.epochMs,
       targetLabel: `New Year ${nyeTarget.year}`,
       celebrationHeadline: `HAPPY NEW YEAR ${nyeTarget.year}`,
+      isTargetValid: true,
+      targetValidationError: null as string | null,
     };
-  }, [targetMode, testTargetEpochMs, nyeTarget, customEventDateTimeLocal, timezone, customEventTitle]);
+  }, [
+    targetMode,
+    testTargetEpochMs,
+    nyeTarget,
+    customEventDateTimeLocal,
+    timezone,
+    customEventTitle,
+    coarseNowMs,
+  ]);
 
   const latencyInfo = useMemo(
     () => audioEngine.getLatencyInfo(latencyMode, manualLatencyMs),
@@ -549,25 +620,38 @@ export function App() {
     [latencyMode, manualLatencyMs, audioState]
   );
 
-  const playbackStartEpochMs = useMemo(
-    () => targetEpochMs - dropMs - latencyInfo.effectiveTotalMs,
-    [targetEpochMs, dropMs, latencyInfo.effectiveTotalMs]
+  const livePlaybackStartEpochMs = useMemo(
+    () => liveTarget.targetEpochMs - dropMs - latencyInfo.effectiveTotalMs,
+    [liveTarget.targetEpochMs, dropMs, latencyInfo.effectiveTotalMs]
   );
+
+  // Use frozen snapshot while armed so midnight rollover never shifts the active target to next year
+  const activeTargetEpochMs = armedSnapshot?.targetEpochMs ?? liveTarget.targetEpochMs;
+  const activePlaybackStartEpochMs =
+    armedSnapshot?.playbackStartEpochMs ?? livePlaybackStartEpochMs;
+  const activeTargetLabel = armedSnapshot?.targetLabel ?? liveTarget.targetLabel;
+  const activeHeadline = armedSnapshot?.celebrationHeadline ?? liveTarget.celebrationHeadline;
 
   // Core precision Web Audio scheduler loop while armed
   useEffect(() => {
-    if (!isArmed || !song || !audioBuffer || isCelebrating) return;
+    if (!armedSnapshot || !song || !audioBuffer || isCelebrating) return;
+
+    const targetMs = armedSnapshot.targetEpochMs;
+    const startMs = armedSnapshot.playbackStartEpochMs;
 
     const evaluate = () => {
       const now = syncedNowMs();
-      const msToTarget = targetEpochMs - now;
-      const msToStart = playbackStartEpochMs - now;
+      const msToTarget = targetMs - now;
+      const msToStart = startMs - now;
 
       // Exact celebration trigger
       if (msToTarget <= 0) {
-        // Ensure music is playing if user armed right as it crossed
         if (!committedWindowRef.current && msToTarget > -song.durationMs) {
-          const offsetSec = clamp((now - playbackStartEpochMs) / 1000, 0, Math.max(0, audioBuffer.duration - 0.05));
+          const offsetSec = clamp(
+            (now - startMs) / 1000,
+            0,
+            Math.max(0, audioBuffer.duration - 0.05)
+          );
           try {
             audioEngine.schedulePlayback(0, offsetSec);
             committedWindowRef.current = true;
@@ -575,7 +659,10 @@ export function App() {
             // Safe ignore
           }
         }
-        setCelebrationIsTest(targetMode === 'test');
+        setCelebrationMeta({
+          headline: armedSnapshot.celebrationHeadline,
+          isTest: armedSnapshot.targetMode === 'test',
+        });
         setIsCelebrating(true);
         return;
       }
@@ -590,14 +677,14 @@ export function App() {
 
       // If start time already passed (Test mode or late jump-in), launch immediately at exact offset
       if (msToStart <= 0 && !committedWindowRef.current) {
-        const offsetSec = (now - playbackStartEpochMs) / 1000;
+        const offsetSec = (now - startMs) / 1000;
         if (offsetSec < audioBuffer.duration - 0.05) {
           try {
             const sched = audioEngine.schedulePlayback(0, offsetSec);
             committedWindowRef.current = true;
             scheduledAnchorRef.current = { epochMs: now, ctxTime: sched.startCtxTime };
           } catch {
-            // Ignore
+            // Retry next tick
           }
         }
         return;
@@ -610,7 +697,7 @@ export function App() {
           const sched = audioEngine.schedulePlayback(delaySec, 0);
           committedWindowRef.current = true;
           scheduledAnchorRef.current = {
-            epochMs: playbackStartEpochMs,
+            epochMs: startMs,
             ctxTime: sched.startCtxTime,
           };
         } catch {
@@ -620,7 +707,7 @@ export function App() {
     };
 
     evaluate();
-    const intervalId = window.setInterval(evaluate, 100);
+    const intervalId = window.setInterval(evaluate, 50);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -629,7 +716,7 @@ export function App() {
           showToast('Audio context suspended while away — tap Resume Audio Engine!', 'warn');
         }
         // If we haven't started playing yet, re-anchor against current wall clock
-        if (syncedNowMs() < playbackStartEpochMs - 100 && !audioEngine.hasScheduledStarted()) {
+        if (syncedNowMs() < startMs - 100 && !audioEngine.hasScheduledStarted()) {
           audioEngine.cancelScheduled();
           committedWindowRef.current = false;
         }
@@ -642,22 +729,16 @@ export function App() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [
-    isArmed,
-    song,
-    audioBuffer,
-    isCelebrating,
-    targetEpochMs,
-    playbackStartEpochMs,
-    syncedNowMs,
-    targetMode,
-    acquireWakeLock,
-    showToast,
-  ]);
+  }, [armedSnapshot, song, audioBuffer, isCelebrating, syncedNowMs, acquireWakeLock, showToast]);
 
   // Arm Midnight Drop handler (explicit user gesture unlocks Web Audio)
   const handleArm = useCallback(async () => {
     if (!song || !audioBuffer) return;
+    if (!liveTarget.isTargetValid) {
+      showToast('Enter a valid target date and time in Step 3 before arming.', 'warn');
+      return;
+    }
+
     try {
       await audioEngine.resumeContext();
     } catch {
@@ -666,7 +747,7 @@ export function App() {
     }
 
     const now = syncedNowMs();
-    if (targetEpochMs <= now) {
+    if (liveTarget.targetEpochMs <= now) {
       showToast('Target time has already passed. Pick a future time or use Test Mode.', 'warn');
       return;
     }
@@ -679,19 +760,31 @@ export function App() {
       ctxTime: audioEngine.getCurrentCtxTime(),
     };
     setIsCelebrating(false);
-    setIsArmed(true);
+    setCelebrationMeta(null);
+    setArmedSnapshot({
+      targetEpochMs: liveTarget.targetEpochMs,
+      playbackStartEpochMs: livePlaybackStartEpochMs,
+      targetLabel: liveTarget.targetLabel,
+      celebrationHeadline: liveTarget.celebrationHeadline,
+      targetMode,
+    });
     void acquireWakeLock();
 
-    if (playbackStartEpochMs <= now) {
+    if (livePlaybackStartEpochMs <= now) {
       showToast('Jumping straight in at exact sync position!', 'success');
     } else {
       showToast('Midnight Drop armed! Keep this tab open and awake.', 'success');
     }
-  }, [song, audioBuffer, syncedNowMs, targetEpochMs, playbackStartEpochMs, acquireWakeLock, showToast]);
-
-  const handleJumpInNow = useCallback(async () => {
-    await handleArm();
-  }, [handleArm]);
+  }, [
+    song,
+    audioBuffer,
+    liveTarget,
+    livePlaybackStartEpochMs,
+    targetMode,
+    syncedNowMs,
+    acquireWakeLock,
+    showToast,
+  ]);
 
   const handleStartTest = useCallback(
     async (seconds: 15 | 30 | 60) => {
@@ -709,41 +802,68 @@ export function App() {
       audioEngine.cancelScheduled();
       audioEngine.startKeepalive();
 
+      if (targetMode !== 'test') {
+        previousTargetModeRef.current = targetMode;
+      }
+
       const now = syncedNowMs();
       const target = now + seconds * 1000;
+      const startEpoch = target - dropMs - latencyInfo.effectiveTotalMs;
+      const cameFromCustom = previousTargetModeRef.current === 'custom-event';
+      const testHeadline = cameFromCustom
+        ? (customEventTitle.trim() || 'CELEBRATION TIME').toUpperCase()
+        : `HAPPY NEW YEAR ${nyeTarget.year}`;
+
       setLastTestDurationSec(seconds);
       setTargetMode('test');
       setTestTargetEpochMs(target);
-      setCelebrationIsTest(true);
       setIsCelebrating(false);
+      setCelebrationMeta({ headline: testHeadline, isTest: true });
       committedWindowRef.current = false;
       scheduledAnchorRef.current = {
         epochMs: now,
         ctxTime: audioEngine.getCurrentCtxTime(),
       };
-      setIsArmed(true);
+      setArmedSnapshot({
+        targetEpochMs: target,
+        playbackStartEpochMs: startEpoch,
+        targetLabel: 'Test Midnight',
+        celebrationHeadline: testHeadline,
+        targetMode: 'test',
+      });
       void acquireWakeLock();
 
       document.getElementById('step-arm')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       showToast(`${seconds}s test countdown started! Drop hits at 00:00.000`, 'success');
     },
-    [song, audioBuffer, syncedNowMs, acquireWakeLock, showToast]
+    [
+      song,
+      audioBuffer,
+      targetMode,
+      syncedNowMs,
+      dropMs,
+      latencyInfo.effectiveTotalMs,
+      customEventTitle,
+      nyeTarget.year,
+      acquireWakeLock,
+      showToast,
+    ]
   );
 
   const handleReplayCelebration = useCallback(() => {
-    if (celebrationIsTest || targetMode === 'test') {
+    if (celebrationMeta?.isTest || targetMode === 'test') {
       void handleStartTest(lastTestDurationSec);
     } else {
-      // Replay from 15s before drop into celebration
       void handleStartTest(15);
     }
-  }, [celebrationIsTest, targetMode, lastTestDurationSec, handleStartTest]);
+  }, [celebrationMeta, targetMode, lastTestDurationSec, handleStartTest]);
 
   const handleExitCelebration = useCallback(() => {
     setIsCelebrating(false);
+    setCelebrationMeta(null);
     disarmAll(true);
     if (targetMode === 'test') {
-      setTargetMode('new-year');
+      setTargetMode(previousTargetModeRef.current);
       setTestTargetEpochMs(null);
     }
   }, [disarmAll, targetMode]);
@@ -754,8 +874,9 @@ export function App() {
       const next = clamp(dropMs + deltaMs, 0, song.durationMs);
       setDropMs(next);
       void updateLastSongDropMs(next);
+      const direction = deltaMs > 0 ? 'earlier' : 'later';
       showToast(
-        `Drop timestamp adjusted ${deltaMs > 0 ? '+' : '−'}${Math.abs(deltaMs)}ms (${formatDurationMs(next)}). Hit Replay to verify!`,
+        `Drop set to ${formatDurationMs(next)} (song starts ${Math.abs(deltaMs)} ms ${direction}). Hit Replay to verify!`,
         'info'
       );
     },
@@ -784,6 +905,7 @@ export function App() {
   }, [showToast]);
 
   const handleOpenCustomEvent = useCallback(() => {
+    previousTargetModeRef.current = 'custom-event';
     setTargetMode('custom-event');
     setCustomEventDateTimeLocal(formatDateTimeInputValue(syncedNowMs() + 10 * 60 * 1000, timezone));
     window.setTimeout(() => {
@@ -791,27 +913,55 @@ export function App() {
     }, 80);
   }, [syncedNowMs, timezone]);
 
-  // Derived app phase
-  const msUntilStart = playbackStartEpochMs - nowMs;
-  const msUntilTarget = targetEpochMs - nowMs;
-  const phase: AppPhase = isCelebrating
-    ? 'celebrating'
-    : isArmed
-      ? msUntilStart <= 0
-        ? 'armed-playing'
-        : 'armed-waiting'
-      : msUntilTarget <= 0
-        ? 'target-passed'
-        : msUntilStart <= 0
-          ? 'late-missed-start'
-          : 'idle';
+  const handleChangeTargetMode = useCallback(
+    (mode: TargetMode) => {
+      if (isArmed) disarmAll(true);
+      if (mode !== 'test') {
+        previousTargetModeRef.current = mode;
+        setTestTargetEpochMs(null);
+      }
+      setTargetMode(mode);
+    },
+    [isArmed, disarmAll]
+  );
 
-  const isFinalTenSeconds = isArmed && !isCelebrating && msUntilTarget > 0 && msUntilTarget <= 10000;
-  const finalTenValue = Math.max(1, Math.min(10, Math.ceil(msUntilTarget / 1000)));
-  const nyeRemainingMs = nyeTarget.epochMs - nowMs;
+  const handleChangeTimezone = useCallback(
+    (tz: string) => {
+      if (isArmed) disarmAll(true);
+      setTimezone(tz);
+    },
+    [isArmed, disarmAll]
+  );
+
+  const handleChangeLatencyMode = useCallback((mode: LatencyMode) => {
+    setLatencyMode(mode);
+  }, []);
+
+  const handleChangeManualLatencyMs = useCallback((ms: number) => {
+    setManualLatencyMs(clamp(ms, 0, 2000));
+  }, []);
+
+  const handleOpenCalibration = useCallback(() => {
+    setIsCalibrationOpen(true);
+  }, []);
+
+  const handleSyncClockClick = useCallback(() => {
+    void handleSyncClock(false);
+  }, [handleSyncClock]);
+
+  const handleStartQuickTest = useCallback(
+    (s: 15 | 30 | 60) => {
+      void handleStartTest(s);
+    },
+    [handleStartTest]
+  );
 
   return (
     <div className="relative min-h-screen bg-[#050508] text-white">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <AmbientBackground />
 
       <div className="relative z-10 flex min-h-screen flex-col">
@@ -824,17 +974,14 @@ export function App() {
           isArmed={isArmed}
         />
 
-        <main className="flex-1">
+        <main id="main-content" className="flex-1">
           <HeroSection
-            nyeRemainingMs={nyeRemainingMs}
+            nyeEpochMs={nyeTarget.epochMs}
+            clockOffsetMs={clockOffsetMs}
+            tickEnabled={!isCelebrating}
             nyeYear={nyeTarget.year}
             timezone={timezone}
-            onChooseSong={() => {
-              document.getElementById('step-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              if (!song) {
-                window.setTimeout(() => fileInputRef.current?.click(), 380);
-              }
-            }}
+            onChooseSong={handleChooseSongCta}
             onTryDemo={() => void handleTryDemo()}
             isDemoLoading={isDemoLoading}
             hasSong={Boolean(song)}
@@ -846,9 +993,7 @@ export function App() {
             hasDrop={Boolean(song && dropMs >= 0)}
             isArmed={isArmed}
             isCelebrating={isCelebrating}
-            onJumpTo={(id) =>
-              document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
+            onJumpTo={handleJumpTo}
           />
 
           <SongUploadSection
@@ -872,55 +1017,49 @@ export function App() {
             analysisStage={analysisStage}
             dropMs={dropMs}
             onChangeDropMs={handleChangeDropMs}
-            onReanalyze={() => {
-              if (audioBuffer) void runAnalysis(audioBuffer);
-            }}
+            onReanalyze={handleReanalyze}
             isArmed={isArmed}
-            onRequestSong={() => fileInputRef.current?.click()}
+            onRequestSong={handleRequestSong}
             onTryDemo={() => void handleTryDemo()}
           />
 
           <SyncSettingsSection
             targetMode={targetMode}
-            onChangeTargetMode={(mode) => {
-              if (isArmed) disarmAll(true);
-              setTargetMode(mode);
-              if (mode !== 'test') setTestTargetEpochMs(null);
-            }}
+            onChangeTargetMode={handleChangeTargetMode}
             timezone={timezone}
             localTimezone={localTimezone}
-            onChangeTimezone={(tz) => {
-              if (isArmed) disarmAll(true);
-              setTimezone(tz);
-            }}
+            onChangeTimezone={handleChangeTimezone}
             customEventTitle={customEventTitle}
             onChangeCustomEventTitle={setCustomEventTitle}
             customEventDateTimeLocal={customEventDateTimeLocal}
             onChangeCustomEventDateTimeLocal={setCustomEventDateTimeLocal}
-            targetEpochMs={targetEpochMs}
-            targetLabel={targetLabel}
-            playbackStartEpochMs={playbackStartEpochMs}
+            targetEpochMs={activeTargetEpochMs}
+            targetLabel={activeTargetLabel}
+            isTargetValid={liveTarget.isTargetValid || isArmed}
+            targetValidationError={isArmed ? null : liveTarget.targetValidationError}
+            playbackStartEpochMs={activePlaybackStartEpochMs}
             dropTimestampMs={dropMs}
             latencyInfo={latencyInfo}
-            onChangeLatencyMode={(mode) => setLatencyMode(mode)}
-            onChangeManualLatencyMs={(ms) => setManualLatencyMs(clamp(ms, 0, 2000))}
-            onOpenCalibration={() => setIsCalibrationOpen(true)}
+            onChangeLatencyMode={handleChangeLatencyMode}
+            onChangeManualLatencyMs={handleChangeManualLatencyMs}
+            onOpenCalibration={handleOpenCalibration}
             clockSync={clockSync}
-            onSyncClock={() => void handleSyncClock(false)}
-            onStartQuickTest={(s) => void handleStartTest(s)}
+            onSyncClock={handleSyncClockClick}
+            onStartQuickTest={handleStartQuickTest}
             hasSong={Boolean(song)}
-            nowMs={nowMs}
+            nowMs={coarseNowMs}
           />
 
           <CountdownArmSection
             song={song}
             dropMs={dropMs}
-            targetEpochMs={targetEpochMs}
-            targetLabel={targetLabel}
-            playbackStartEpochMs={playbackStartEpochMs}
+            targetEpochMs={activeTargetEpochMs}
+            targetLabel={activeTargetLabel}
+            isTargetValid={liveTarget.isTargetValid || isArmed}
+            playbackStartEpochMs={activePlaybackStartEpochMs}
             timezone={timezone}
-            nowMs={nowMs}
-            phase={phase}
+            clockOffsetMs={clockOffsetMs}
+            isCelebrating={isCelebrating}
             isArmed={isArmed}
             audioState={audioState}
             clockSync={clockSync}
@@ -939,12 +1078,10 @@ export function App() {
               disarmAll(true);
               showToast('Countdown disarmed.', 'info');
             }}
-            onJumpInNow={() => void handleJumpInNow()}
+            onJumpInNow={() => void handleArm()}
             onResumeAudio={() => void handleResumeAudio()}
             onEnterFullscreen={() => void handleToggleFullscreen()}
             isFullscreen={isFullscreen}
-            isFinalTenSeconds={isFinalTenSeconds}
-            finalTenValue={finalTenValue}
           />
         </main>
 
@@ -969,7 +1106,7 @@ export function App() {
         dropMs={dropMs}
         isDemoLoading={isDemoLoading}
         onTryDemo={() => void handleTryDemo()}
-        onStartTest={(s) => void handleStartTest(s)}
+        onStartTest={handleStartQuickTest}
         onOpenCustomEvent={handleOpenCustomEvent}
       />
 
@@ -991,13 +1128,13 @@ export function App() {
 
       <CelebrationOverlay
         open={isCelebrating}
-        headline={celebrationHeadline}
+        headline={celebrationMeta?.headline ?? activeHeadline}
         subtitle={
           song
             ? `Now playing "${song.title}" by ${song.artist}`
             : 'Welcome to the new chapter'
         }
-        isTestMode={celebrationIsTest}
+        isTestMode={celebrationMeta?.isTest ?? false}
         volume={volume}
         muted={muted}
         onChangeVolume={(v) => {
@@ -1011,26 +1148,7 @@ export function App() {
         currentDropMs={dropMs}
       />
 
-      {/* Non-intrusive toast notification */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            className={`fixed bottom-5 right-5 z-[80] max-w-sm rounded-2xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-xl ${
-              toast.tone === 'success'
-                ? 'border-emerald-400/40 bg-[#071912]/90 text-emerald-100'
-                : toast.tone === 'warn'
-                  ? 'border-amber-400/45 bg-[#1b1407]/90 text-amber-100'
-                  : 'border-[#00E5FF]/35 bg-[#07131a]/90 text-[#dffbff]'
-            }`}
-          >
-            {toast.message}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

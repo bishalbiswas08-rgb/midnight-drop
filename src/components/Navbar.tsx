@@ -1,4 +1,5 @@
 import { Maximize2, Minimize2, HelpCircle, FlaskConical } from 'lucide-react';
+import { Logo } from './Logo';
 
 interface NavbarProps {
   isFullscreen: boolean;
@@ -18,35 +19,16 @@ export function Navbar({
   isArmed,
 }: NavbarProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050508]/75 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050508]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
         {/* Midnight Drop logo */}
         <button
           type="button"
           onClick={onScrollTop}
-          className="group flex shrink-0 items-center gap-2 text-left focus:outline-none sm:gap-2.5"
+          className="group flex shrink-0 items-center rounded-lg px-1 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF]"
           aria-label="Midnight Drop home"
         >
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-[#8B5CF6]/40 bg-gradient-to-br from-[#8B5CF6]/30 via-[#050508] to-[#00E5FF]/25 shadow-[0_0_22px_rgba(139,92,246,0.35)] transition-transform duration-200 group-hover:scale-105 sm:h-9 sm:w-9">
-            <svg viewBox="0 0 28 28" className="h-4.5 w-4.5 sm:h-5 sm:w-5" fill="none" aria-hidden="true">
-              <circle cx="14" cy="14" r="10.5" stroke="url(#logoGrad)" strokeWidth="2.2" strokeOpacity="0.85" />
-              <path d="M14 7.5V14L18.5 16.6" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="14" cy="14" r="2.1" fill="#00E5FF" />
-              <defs>
-                <linearGradient id="logoGrad" x1="3" y1="3" x2="25" y2="25" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#00E5FF" />
-                  <stop offset="0.5" stopColor="#8B5CF6" />
-                  <stop offset="1" stopColor="#FF2D95" />
-                </linearGradient>
-              </defs>
-            </svg>
-            {isArmed && (
-              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[#FF2D95] shadow-[0_0_10px_#FF2D95]" />
-            )}
-          </span>
-          <span className="font-display whitespace-nowrap text-base font-bold tracking-tight text-white sm:text-lg">
-            Midnight<span className="text-neon-gradient ml-1">Drop</span>
-          </span>
+          <Logo isArmed={isArmed} />
         </button>
 
         {/* Minimal nav links */}

@@ -176,13 +176,22 @@ function estimateBpm(onsetCurve: Float32Array, framesPerSec: number): number | n
  * onset strength (spectral flux), and musical buildup + pre-drop break detection.
  * Yields to the UI thread periodically so animations remain silky smooth.
  */
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Beat drop analysis cancelled.', 'AbortError');
+  }
+}
+
 export async function analyzeBeatDrops(
   audioBuffer: AudioBuffer,
-  onProgress?: (pct: number, stage: string) => void
+  onProgress?: (pct: number, stage: string) => void,
+  signal?: AbortSignal
 ): Promise<AudioAnalysisResult> {
   const startedAt = performance.now();
+  throwIfAborted(signal);
   onProgress?.(6, 'Preparing mono DSP signal...');
   await new Promise((r) => setTimeout(r, 0));
+  throwIfAborted(signal);
 
   const targetRate = 22050;
   const { samples, sampleRate } = downmixAndResample(audioBuffer, targetRate);
@@ -265,13 +274,22 @@ export async function analyzeBeatDrops(
     bassFlux[frame] = bFlux;
 
     if (frame > 0 && frame % yieldStep === 0) {
+      throwIfAborted(signal);
       onProgress?.(18 + Math.round((frame / numFrames) * 58), 'Scanning bass surges & transients...');
       await new Promise((r) => setTimeout(r, 0));
     }
   }
 
+  throwIfAborted(signal);
   onProgress?.(82, 'Detecting buildups and beat drops...');
   await new Promise((r) => setTimeout(r, 0));
+  throwIfAborted(signal);
+
+  let peakRms = 0;
+  for (let i = 0; i < rmsEnergy.length; i++) {
+    if (rmsEnergy[i] > peakRms) peakRms = rmsEnergy[i];
+  }
+  const isNearSilent = peakRms < 1e-4;
 
   // Normalize robustly against the 97th percentile so loud & quiet masters behave equally well
   const norm = (arr: Float32Array): Float32Array => {
@@ -460,6 +478,33 @@ export async function analyzeBeatDrops(
     const maskStart = Math.max(0, snapFrame - minSeparationFrames);
     const maskEnd = Math.min(numFrames - 1, snapFrame + minSeparationFrames);
     for (let k = maskStart; k <= maskEnd; k++) used[k] = 1;
+  }
+
+  if (isNearSilent) {
+    const fallbackMs = Math.round((audioBuffer.duration * 0.35) * 1000);
+    onProgress?.(100, 'Analysis complete');
+    return {
+      candidates: [
+        {
+          id: 'drop-candidate-1',
+          rank: 1,
+          timestampMs: fallbackMs,
+          confidence: 15,
+          label: 'No Clear Drop Found',
+          reasons: ['Very quiet or silent audio'],
+          metrics: {
+            bassJumpPct: 0,
+            energyJumpPct: 0,
+            buildupStrength: 0,
+            onsetStrength: 0,
+          },
+        },
+      ],
+      estimatedBpm: null,
+      envelope,
+      analyzedAtMs: Date.now(),
+      analysisDurationMs: Math.round(performance.now() - startedAt),
+    };
   }
 
   // Fallback if a super flat/ambient track returned < 3 peaks: pick energetic peaks cleanly
