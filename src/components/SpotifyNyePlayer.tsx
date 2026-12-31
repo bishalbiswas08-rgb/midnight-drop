@@ -291,7 +291,7 @@ export function SpotifyNyePlayer({ resolvedTheme, onFindLyrics }: SpotifyNyePlay
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.05fr_1fr]">
             {/* Official Spotify Embed */}
             <div className="flex flex-col gap-3">
-              <div className="overflow-hidden rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface-well)]">
+              <div className="overflow-hidden rounded-[12px] bg-transparent">
                 <iframe
                   key={`${embedKind}:${embedId}:${resolvedTheme}`}
                   title={
@@ -305,7 +305,7 @@ export function SpotifyNyePlayer({ resolvedTheme, onFindLyrics }: SpotifyNyePlay
                   allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
                   loading="lazy"
                   referrerPolicy="strict-origin-when-cross-origin"
-                  className="block w-full border-0"
+                  className="block w-full rounded-[12px] border-0 bg-transparent"
                 />
               </div>
 
