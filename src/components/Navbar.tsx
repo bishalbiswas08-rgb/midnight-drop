@@ -1,5 +1,15 @@
-import { Maximize2, Minimize2, HelpCircle, FlaskConical } from 'lucide-react';
+import {
+  Maximize2,
+  Minimize2,
+  HelpCircle,
+  FlaskConical,
+  Sun,
+  Moon,
+  Monitor,
+  Check,
+} from 'lucide-react';
 import { Logo } from './Logo';
+import type { ResolvedTheme, ThemePreference } from '../hooks/useTheme';
 
 interface NavbarProps {
   isFullscreen: boolean;
@@ -7,7 +17,13 @@ interface NavbarProps {
   onOpenHowItWorks: () => void;
   onOpenTestMode: () => void;
   onScrollTop: () => void;
+  onJumpTo: (sectionId: string) => void;
   isArmed: boolean;
+  hasSong: boolean;
+  isCelebrating: boolean;
+  themePreference: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  onChangeTheme: (next: ThemePreference) => void;
 }
 
 export function Navbar({
@@ -16,56 +32,127 @@ export function Navbar({
   onOpenHowItWorks,
   onOpenTestMode,
   onScrollTop,
+  onJumpTo,
   isArmed,
+  hasSong,
+  isCelebrating,
+  themePreference,
+  resolvedTheme,
+  onChangeTheme,
 }: NavbarProps) {
+  const stages = [
+    { id: 'step-upload', num: '01', label: 'Track', done: hasSong },
+    { id: 'step-drop', num: '02', label: 'Drop', done: hasSong },
+    { id: 'step-sync', num: '03', label: 'Sync', done: hasSong },
+    { id: 'step-arm', num: '04', label: isArmed ? 'Armed' : 'Arm', done: isArmed || isCelebrating },
+  ];
+
+  const handleCycleTheme = () => {
+    if (themePreference === 'system') onChangeTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+    else if (themePreference === 'light') onChangeTheme('dark');
+    else onChangeTheme('system');
+  };
+
+  const ThemeIcon =
+    themePreference === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
+  const themeLabel =
+    themePreference === 'system'
+      ? `Theme: System (${resolvedTheme})`
+      : themePreference === 'dark'
+        ? 'Theme: Dark'
+        : 'Theme: Light';
+
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050508]/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
-        {/* Midnight Drop logo */}
+    <header className="sticky top-0 z-40 px-3 pt-3 sm:px-6">
+      <div className="md-floating-bar mx-auto flex h-13 max-w-6xl items-center justify-between gap-2 rounded-[10px] px-2.5 sm:px-3.5">
+        {/* Brand */}
         <button
           type="button"
           onClick={onScrollTop}
-          className="group flex shrink-0 items-center rounded-lg px-1 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF]"
+          className="group flex shrink-0 items-center rounded-[7px] px-1 py-1 text-left"
           aria-label="Midnight Drop home"
         >
-          <Logo isArmed={isArmed} />
+          <Logo isArmed={isArmed} size="sm" />
         </button>
 
-        {/* Minimal nav links */}
-        <nav className="flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Primary navigation">
+        {/* Contextual stage switcher (desktop) */}
+        <nav
+          className="hidden items-center gap-0.5 rounded-[7px] border border-[var(--md-border)] bg-[var(--md-surface-well)] p-0.5 lg:flex"
+          aria-label="Workflow stages"
+        >
+          {stages.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => onJumpTo(s.id)}
+              className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                s.id === 'step-arm' && isArmed
+                  ? 'bg-[var(--md-drop-soft)] text-[var(--md-drop)]'
+                  : 'text-[var(--md-text-secondary)] hover:bg-[var(--md-hover-surface)] hover:text-[var(--md-text)]'
+              }`}
+            >
+              {s.done && !(s.id === 'step-arm' && isArmed) ? (
+                <Check className="h-3 w-3 text-[var(--md-accent)]" />
+              ) : (
+                <span
+                  className={`font-mono-tabular text-[10px] ${
+                    s.id === 'step-arm' && isArmed
+                      ? 'text-[var(--md-drop)]'
+                      : 'text-[var(--md-text-muted)]'
+                  }`}
+                >
+                  {s.num}
+                </span>
+              )}
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        {/* Compact right utility actions */}
+        <nav className="flex shrink-0 items-center gap-1" aria-label="Utility navigation">
           <button
             type="button"
             onClick={onOpenHowItWorks}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white sm:gap-1.5 sm:px-3.5 sm:text-sm"
+            className="md-btn md-btn-ghost h-8 px-2 text-xs sm:px-2.5"
             aria-label="How It Works"
+            title="How It Works"
           >
-            <HelpCircle className="h-4 w-4 text-[#00E5FF]/80 sm:hidden" />
-            <span className="hidden sm:inline">How It Works</span>
-            <span className="hidden min-[400px]:inline sm:hidden">Guide</span>
+            <HelpCircle className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            <span className="hidden sm:inline">Guide</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenTestMode}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 px-2.5 py-2 text-xs font-medium text-[#e9dfff] transition-all hover:border-[#8B5CF6]/60 hover:bg-[#8B5CF6]/20 sm:px-3.5 sm:text-sm"
+            className="md-btn md-btn-secondary h-8 px-2.5 text-xs"
           >
-            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#FF2D95]" />
-            <span>Test Mode</span>
+            <FlaskConical className="h-3.5 w-3.5 text-[var(--md-drop)]" />
+            <span>Test</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCycleTheme}
+            className="md-btn md-btn-ghost h-8 w-8 px-0"
+            aria-label={`${themeLabel} — click to switch`}
+            title={`${themeLabel} (click to cycle Light / Dark / System)`}
+          >
+            <ThemeIcon className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             onClick={onToggleFullscreen}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white sm:px-3.5 sm:text-sm"
+            className="md-btn md-btn-ghost hidden h-8 w-8 px-0 sm:inline-flex"
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen countdown mode'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen mode'}
           >
             {isFullscreen ? (
-              <Minimize2 className="h-4 w-4 text-[#00E5FF]" />
+              <Minimize2 className="h-4 w-4 text-[var(--md-accent)]" />
             ) : (
-              <Maximize2 className="h-4 w-4 text-white/75" />
+              <Maximize2 className="h-4 w-4" />
             )}
-            <span className="hidden md:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
           </button>
         </nav>
       </div>

@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
-  RotateCcw,
-  ArrowLeft,
-  Volume2,
-  VolumeX,
-  Sparkles,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { RotateCcw, ArrowLeft, Volume2, VolumeX, SlidersHorizontal } from 'lucide-react';
 import { audioEngine } from '../services/audioEngine';
 
 interface CelebrationOverlayProps {
@@ -68,9 +61,10 @@ interface Shockwave {
   color: string;
 }
 
-const PALETTE = ['#00E5FF', '#8B5CF6', '#FF2D95', '#FDE047', '#FFFFFF', '#A855F7', '#38BDF8'];
-const MAX_SPARKS = 550;
-const MAX_SHOCKWAVES = 20;
+// Refined luxury pyrotechnic palette: champagne gold, warm ivory, cerulean, coral-vermilion, soft silver-violet
+const PALETTE = ['#F5D08A', '#FFF6E0', '#5EA8FF', '#FF5C4D', '#D6CEFF', '#E5B96F'];
+const MAX_SPARKS = 540;
+const MAX_SHOCKWAVES = 16;
 
 export function CelebrationOverlay({
   open,
@@ -91,7 +85,7 @@ export function CelebrationOverlay({
   const exitBtnRef = useRef<HTMLButtonElement | null>(null);
   const [initialBurst, setInitialBurst] = useState(false);
 
-  // Lock body scroll and focus exit button when celebration opens
+  // Lock body scroll and focus Back to Studio when overlay opens
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -103,6 +97,7 @@ export function CelebrationOverlay({
     };
   }, [open]);
 
+  // Subtle opening gold-ivory horizon flash (disabled under prefers-reduced-motion)
   useEffect(() => {
     if (!open) return;
     const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -146,45 +141,101 @@ export function CelebrationOverlay({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
+    const drawReducedStill = () => {
+      ctx.fillStyle = '#040507';
+      ctx.fillRect(0, 0, width, height);
+      const glow = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        0,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.55
+      );
+      glow.addColorStop(0, 'rgba(229, 185, 111, 0.22)');
+      glow.addColorStop(0.45, 'rgba(94, 168, 255, 0.08)');
+      glow.addColorStop(1, 'rgba(4, 5, 7, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height);
+
+      // Static elegant radial burst lines
+      [
+        { cx: width * 0.22, cy: height * 0.3, r: 90, color: '#F5D08A' },
+        { cx: width * 0.78, cy: height * 0.28, r: 105, color: '#5EA8FF' },
+        { cx: width * 0.5, cy: height * 0.38, r: 130, color: '#FFF6E0' },
+      ].forEach((b) => {
+        ctx.save();
+        ctx.strokeStyle = b.color;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 20; i++) {
+          const a = (Math.PI * 2 * i) / 20;
+          ctx.beginPath();
+          ctx.moveTo(b.cx + Math.cos(a) * 18, b.cy + Math.sin(a) * 18);
+          ctx.lineTo(b.cx + Math.cos(a) * b.r, b.cy + Math.sin(a) * b.r);
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+    };
+
+    resize();
+    ctx.fillStyle = '#040507';
+    ctx.fillRect(0, 0, width, height);
+    window.addEventListener('resize', resize);
+
+    if (prefersReduced) {
+      drawReducedStill();
+      const onResizeReduced = () => {
+        resize();
+        drawReducedStill();
+      };
+      window.removeEventListener('resize', resize);
+      window.addEventListener('resize', onResizeReduced);
+      return () => {
+        window.removeEventListener('resize', onResizeReduced);
+      };
+    }
+
     const explode = (x: number, y: number, color: string, power = 1) => {
-      if (sparks.length > MAX_SPARKS - 40) return;
-      const count = prefersReduced ? 18 : Math.min(85, Math.floor(38 + power * 32));
+      if (sparks.length > MAX_SPARKS - 45) return;
+      const count = Math.min(82, Math.floor(36 + power * 30));
       for (let i = 0; i < count; i++) {
-        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
-        const speed = (1.6 + Math.random() * 5.2) * power;
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.2;
+        const speed = (1.3 + Math.random() * 4.8) * power;
         sparks.push({
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           life: 1,
-          maxLife: 48 + Math.random() * 44,
-          size: 1.6 + Math.random() * 2.8,
-          color: Math.random() > 0.22 ? color : PALETTE[Math.floor(Math.random() * PALETTE.length)],
-          gravity: 0.055 + Math.random() * 0.025,
+          maxLife: 54 + Math.random() * 46,
+          size: 1.4 + Math.random() * 2.2,
+          color: Math.random() > 0.28 ? color : '#FFF6E0',
+          gravity: 0.042 + Math.random() * 0.022,
         });
       }
       if (shockwaves.length < MAX_SHOCKWAVES) {
         shockwaves.push({
           x,
           y,
-          radius: 12,
-          maxRadius: 120 + power * 140,
-          alpha: 0.8,
+          radius: 10,
+          maxRadius: 110 + power * 130,
+          alpha: 0.55,
           color,
         });
       }
     };
 
     const launchRocket = (power = 1) => {
-      const x = width * (0.12 + Math.random() * 0.76);
+      const x = width * (0.14 + Math.random() * 0.72);
       const color = PALETTE[Math.floor(Math.random() * PALETTE.length)];
       rockets.push({
         x,
         y: height + 10,
-        vx: (Math.random() - 0.5) * 2.2,
-        vy: -(8.5 + Math.random() * 5.2) * Math.min(1.25, 0.85 + power * 0.2),
-        targetY: height * (0.14 + Math.random() * 0.36),
+        vx: (Math.random() - 0.5) * 1.9,
+        vy: -(8.2 + Math.random() * 4.8) * Math.min(1.22, 0.85 + power * 0.18),
+        targetY: height * (0.14 + Math.random() * 0.34),
         color,
         trail: [],
       });
@@ -194,101 +245,91 @@ export function CelebrationOverlay({
       for (let i = 0; i < count; i++) {
         confetti.push({
           x: Math.random() * width,
-          y: -20 - Math.random() * 140,
-          vx: (Math.random() - 0.5) * 3.2,
-          vy: 2.2 + Math.random() * 3.8,
-          w: 6 + Math.random() * 7,
-          h: 3 + Math.random() * 5,
+          y: -18 - Math.random() * 140,
+          vx: (Math.random() - 0.5) * 2.4,
+          vy: 1.8 + Math.random() * 3.1,
+          w: 5 + Math.random() * 6,
+          h: 2.5 + Math.random() * 3.5,
           rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 0.18,
-          color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
+          vrot: (Math.random() - 0.5) * 0.14,
+          color: i % 3 === 0 ? '#F5D08A' : i % 3 === 1 ? '#FFF6E0' : '#FF5C4D',
         });
       }
     };
 
-    resize();
-    window.addEventListener('resize', resize);
-
-    // Massive opening salvo RIGHT at midnight drop!
-    explode(width * 0.5, height * 0.38, '#FF2D95', 1.45);
-    explode(width * 0.26, height * 0.32, '#00E5FF', 1.2);
-    explode(width * 0.74, height * 0.3, '#8B5CF6', 1.25);
-    spawnConfettiBurst(prefersReduced ? 30 : 120);
+    // Choreographed opening salvo right on the target instant
+    explode(width * 0.5, height * 0.36, '#F5D08A', 1.38);
+    explode(width * 0.25, height * 0.30, '#5EA8FF', 1.12);
+    explode(width * 0.75, height * 0.28, '#FF5C4D', 1.14);
+    spawnConfettiBurst(85);
     shockwaves.push({
       x: width / 2,
       y: height / 2,
-      radius: 24,
-      maxRadius: Math.max(width, height) * 0.82,
-      alpha: 0.95,
-      color: '#00E5FF',
+      radius: 20,
+      maxRadius: Math.max(width, height) * 0.75,
+      alpha: 0.65,
+      color: '#F5D08A',
     });
 
     const render = () => {
       frame += 1;
       const metrics = audioEngine.getRealTimeMetrics();
 
-      if (metrics.isBeat && !prefersReduced) {
-        flashDecay = Math.max(flashDecay, 0.45 + metrics.beatStrength * 0.55);
+      if (metrics.isBeat) {
+        flashDecay = Math.max(flashDecay, 0.38 + metrics.beatStrength * 0.52);
         if (shockwaves.length < MAX_SHOCKWAVES) {
           shockwaves.push({
             x: width / 2,
             y: height / 2,
-            radius: 40,
-            maxRadius: Math.min(width, height) * (0.45 + metrics.beatStrength * 0.4),
-            alpha: 0.35 + metrics.beatStrength * 0.3,
-            color: metrics.bass > 0.65 ? '#FF2D95' : '#00E5FF',
+            radius: 36,
+            maxRadius: Math.min(width, height) * (0.42 + metrics.beatStrength * 0.36),
+            alpha: 0.26 + metrics.beatStrength * 0.22,
+            color: metrics.bass > 0.65 ? '#FF5C4D' : '#F5D08A',
           });
         }
-        if (rockets.length < 7) {
-          launchRocket(0.9 + metrics.beatStrength * 0.45);
+        if (rockets.length < 6) {
+          launchRocket(0.88 + metrics.beatStrength * 0.42);
         }
-        if (confetti.length < 180 && metrics.bass > 0.48) {
-          spawnConfettiBurst(10);
+        if (confetti.length < 130 && metrics.bass > 0.5) {
+          spawnConfettiBurst(6);
         }
       } else {
-        flashDecay *= 0.91;
+        flashDecay *= 0.92;
       }
 
-      // Mutate headline transform/glow directly to avoid 30fps React re-renders
-      if (headlineRef.current && !prefersReduced) {
-        const scale = 1 + metrics.bass * 0.08 + flashDecay * 0.05;
+      // Update headline directly via DOM ref — zero React re-renders per frame
+      if (headlineRef.current) {
+        const scale = 1 + metrics.bass * 0.055 + flashDecay * 0.035;
         headlineRef.current.style.transform = `scale(${scale.toFixed(4)})`;
-        headlineRef.current.style.textShadow = `0 0 ${Math.round(24 + metrics.bass * 45)}px rgba(0,229,255,0.85), 0 0 ${Math.round(48 + flashDecay * 55)}px rgba(255,45,149,0.75)`;
+        headlineRef.current.style.textShadow = `0 0 ${Math.round(22 + metrics.bass * 36)}px rgba(245,208,138,0.55), 0 0 ${Math.round(44 + flashDecay * 42)}px rgba(255,92,77,0.32)`;
       }
 
-      // Soft motion trail clear
-      ctx.fillStyle = prefersReduced ? 'rgba(5, 5, 10, 0.35)' : 'rgba(5, 5, 10, 0.2)';
+      // Long soft trail clear for silky willow arcs
+      ctx.fillStyle = 'rgba(4, 5, 7, 0.19)';
       ctx.fillRect(0, 0, width, height);
 
-      // Audio-reactive central aurora glow
-      const glowRadius = Math.max(width, height) * (0.34 + metrics.bass * 0.26);
-      const bgGlow = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        0,
-        width / 2,
-        height / 2,
-        glowRadius
-      );
-      bgGlow.addColorStop(0, `rgba(139, 92, 246, ${0.18 + metrics.bass * 0.26})`);
-      bgGlow.addColorStop(0.5, `rgba(255, 45, 149, ${0.09 + metrics.mid * 0.14})`);
-      bgGlow.addColorStop(1, 'rgba(5, 5, 10, 0)');
+      // Subtle bass-reactive midnight horizon bloom
+      const glowRadius = Math.max(width, height) * (0.34 + metrics.bass * 0.22);
+      const bgGlow = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, glowRadius);
+      bgGlow.addColorStop(0, `rgba(229, 185, 111, ${0.10 + metrics.bass * 0.18})`);
+      bgGlow.addColorStop(0.55, `rgba(94, 168, 255, ${0.04 + metrics.mid * 0.09})`);
+      bgGlow.addColorStop(1, 'rgba(4, 5, 7, 0)');
       ctx.fillStyle = bgGlow;
       ctx.fillRect(0, 0, width, height);
 
-      // Auto launch fireworks steadily even during quieter song sections
+      // Steady ambient launches
       const now = performance.now();
-      const cadence = prefersReduced ? 1700 : 950 - Math.min(480, metrics.rms * 550);
+      const cadence = 1050 - Math.min(460, metrics.rms * 520);
       if (now - lastAutoLaunch > cadence) {
-        launchRocket(0.85 + metrics.bass * 0.5);
+        launchRocket(0.85 + metrics.bass * 0.45);
         lastAutoLaunch = now;
       }
 
       // Shockwaves
       for (let i = shockwaves.length - 1; i >= 0; i--) {
         const sw = shockwaves[i];
-        sw.radius += (sw.maxRadius - sw.radius) * 0.08 + 3;
-        sw.alpha *= 0.94;
+        sw.radius += (sw.maxRadius - sw.radius) * 0.075 + 2.5;
+        sw.alpha *= 0.945;
         if (sw.alpha < 0.02 || sw.radius >= sw.maxRadius) {
           shockwaves.splice(i, 1);
           continue;
@@ -298,7 +339,7 @@ export function CelebrationOverlay({
         ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
         ctx.strokeStyle = sw.color;
         ctx.globalAlpha = sw.alpha;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.restore();
       }
@@ -307,10 +348,10 @@ export function CelebrationOverlay({
       for (let i = rockets.length - 1; i >= 0; i--) {
         const r = rockets[i];
         r.trail.push({ x: r.x, y: r.y });
-        if (r.trail.length > 8) r.trail.shift();
+        if (r.trail.length > 9) r.trail.shift();
         r.x += r.vx;
         r.y += r.vy;
-        r.vy += 0.12;
+        r.vy += 0.11;
 
         ctx.save();
         ctx.beginPath();
@@ -319,18 +360,18 @@ export function CelebrationOverlay({
           else ctx.lineTo(pt.x, pt.y);
         });
         ctx.strokeStyle = r.color;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.65;
         ctx.stroke();
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = '#FFF6E0';
         ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.arc(r.x, r.y, 2.6, 0, Math.PI * 2);
+        ctx.arc(r.x, r.y, 2, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        if (r.y <= r.targetY || r.vy >= -0.6) {
-          explode(r.x, r.y, r.color, 0.9 + metrics.bass * 0.55);
+        if (r.y <= r.targetY || r.vy >= -0.5) {
+          explode(r.x, r.y, r.color, 0.85 + metrics.bass * 0.5);
           rockets.splice(i, 1);
         }
       }
@@ -341,43 +382,41 @@ export function CelebrationOverlay({
         s.x += s.vx;
         s.y += s.vy;
         s.vy += s.gravity;
-        s.vx *= 0.985;
-        s.vy *= 0.985;
+        s.vx *= 0.986;
+        s.vy *= 0.986;
         s.life += 1;
         const alpha = Math.max(0, 1 - s.life / s.maxLife);
         if (alpha <= 0) {
           sparks.splice(i, 1);
           continue;
         }
-        ctx.save();
         ctx.globalAlpha = alpha;
         ctx.fillStyle = s.color;
-        ctx.shadowColor = s.color;
-        ctx.shadowBlur = 8;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size * alpha + 0.4, 0, Math.PI * 2);
+        ctx.arc(s.x, s.y, s.size * alpha + 0.35, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
 
-      // Confetti ribbons
+      // Confetti
       for (let i = confetti.length - 1; i >= 0; i--) {
         const c = confetti[i];
-        c.x += c.vx + Math.sin(frame * 0.04 + i) * 0.45;
+        c.x += c.vx + Math.sin(frame * 0.035 + i) * 0.4;
         c.y += c.vy;
         c.rot += c.vrot;
         if (c.y > height + 30) {
-          if (confetti.length > 140) {
+          if (confetti.length > 100) {
             confetti.splice(i, 1);
             continue;
           }
-          c.y = -20;
+          c.y = -18;
           c.x = Math.random() * width;
         }
         ctx.save();
         ctx.translate(c.x, c.y);
         ctx.rotate(c.rot);
         ctx.fillStyle = c.color;
+        ctx.globalAlpha = 0.72;
         ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
         ctx.restore();
       }
@@ -399,66 +438,66 @@ export function CelebrationOverlay({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-hidden bg-[#05050a]"
+          transition={{ duration: 0.14 }}
+          className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-hidden bg-[#040507] text-[#F3F4F6]"
           role="dialog"
           aria-modal="true"
           aria-label={headline}
         >
-          {/* Fullscreen fireworks & confetti canvas */}
           <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
 
-          {/* Opening cinematic drop flash */}
+          {/* Subtle champagne opening bloom */}
           <AnimatePresence>
             {initialBurst && (
               <motion.div
-                initial={{ opacity: 0.72 }}
+                initial={{ opacity: 0.55 }}
                 animate={{ opacity: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.85, ease: 'easeOut' }}
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,#ffffff_0%,#00E5FF_32%,#FF2D95_68%,transparent_100%)]"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,rgba(255,246,224,0.85)_0%,rgba(229,185,111,0.35)_32%,transparent_72%)]"
               />
             )}
           </AnimatePresence>
 
-          {/* Main dynamic headline */}
+          {/* Typography focal point */}
           <div className="pointer-events-none relative z-10 flex flex-col items-center px-6 text-center">
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
+            <motion.p
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
-              className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.22em] text-[#00E5FF] backdrop-blur-md"
+              className="font-mono-tabular mb-4 text-[11px] font-semibold uppercase tracking-[0.26em] text-[#F5D08A]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{isTestMode ? 'Test Drop Celebration' : 'Right On The Beat'}</span>
-            </motion.div>
+              {isTestMode ? 'Test drop simulation' : 'Synchronized to midnight'}
+            </motion.p>
 
             <motion.h1
               ref={headlineRef}
-              initial={{ scale: 0.72, opacity: 0 }}
+              initial={{ scale: 0.88, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-              className="font-display max-w-5xl text-5xl font-bold leading-[0.98] tracking-[-0.03em] text-white will-change-transform sm:text-7xl lg:text-8xl"
+              transition={{ type: 'spring', stiffness: 220, damping: 24 }}
+              className="font-display max-w-5xl font-bold leading-[0.98] tracking-[-0.035em] text-[#FFFDF7] will-change-transform"
               style={{
-                textShadow: '0 0 28px rgba(0,229,255,0.8), 0 0 52px rgba(255,45,149,0.7)',
+                fontSize: 'clamp(2.8rem, 8.5vw, 6.2rem)',
+                textShadow: '0 0 28px rgba(245,208,138,0.45)',
               }}
             >
               {headline}
             </motion.h1>
 
-            <p className="mt-5 max-w-xl text-sm font-medium text-white/80 sm:text-lg">
+            <p className="mt-5 max-w-xl text-sm font-medium text-white/75 sm:text-base">
               {subtitle}
             </p>
           </div>
 
-          {/* Floating bottom control bar */}
-          <div className="fixed bottom-6 left-1/2 z-20 flex w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 flex-col items-center gap-3 rounded-2xl border border-white/15 bg-[#05050a]/75 p-3.5 backdrop-blur-xl sm:p-4">
-            <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
+          {/* Minimal translucent bottom control bar */}
+          <div className="fixed bottom-5 left-1/2 z-20 flex w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2 flex-col gap-2.5 rounded-[10px] border border-white/14 bg-[#0A0B0D]/80 p-3 backdrop-blur-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   ref={exitBtnRef}
                   type="button"
                   onClick={onExit}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/[0.15]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-white/15 bg-white/[0.06] px-3 text-xs font-medium text-white hover:bg-white/[0.14]"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   Back to Studio
@@ -466,7 +505,7 @@ export function CelebrationOverlay({
                 <button
                   type="button"
                   onClick={onReplay}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#FF2D95] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[#F5D08A] px-3.5 text-xs font-bold text-[#0A0B0D] hover:bg-[#fae0aa]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Replay
@@ -477,13 +516,13 @@ export function CelebrationOverlay({
                 <button
                   type="button"
                   onClick={onToggleMute}
-                  className="rounded-lg border border-white/12 bg-white/[0.05] p-2 text-white/80 hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-white/12 bg-white/[0.05] text-white/85 hover:bg-white/[0.12]"
                   aria-label={muted ? 'Unmute audio' : 'Mute audio'}
                 >
                   {muted || volume === 0 ? (
-                    <VolumeX className="h-4 w-4 text-red-300" />
+                    <VolumeX className="h-4 w-4 text-[#FF6459]" />
                   ) : (
-                    <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+                    <Volume2 className="h-4 w-4" />
                   )}
                 </button>
                 <input
@@ -493,17 +532,16 @@ export function CelebrationOverlay({
                   step={0.01}
                   value={muted ? 0 : volume}
                   onChange={(e) => onChangeVolume(Number(e.target.value))}
-                  className="neon-range w-24"
+                  className="studio-range w-24"
                   aria-label="Celebration volume"
                 />
               </div>
             </div>
 
-            {/* Post-test timing fine-tune bar */}
             {isTestMode && (
-              <div className="flex w-full flex-wrap items-center justify-center gap-2 border-t border-white/[0.08] pt-2.5 text-[11px]">
-                <span className="inline-flex items-center gap-1 text-white/60">
-                  <SlidersHorizontal className="h-3 w-3 text-[#00E5FF]" />
+              <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-white/10 pt-2.5 text-[11px]">
+                <span className="inline-flex items-center gap-1 font-mono-tabular text-white/60">
+                  <SlidersHorizontal className="h-3 w-3 text-[#F5D08A]" />
                   Fine-tune drop ({(currentDropMs / 1000).toFixed(3)}s):
                 </span>
                 {/* Playback start = Target - dropMs - latency: larger dropMs starts song earlier (fixes late drop). */}
@@ -517,7 +555,7 @@ export function CelebrationOverlay({
                     key={b.delta}
                     type="button"
                     onClick={() => onFineTuneDrop(b.delta)}
-                    className="font-mono-tabular rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 font-semibold text-white/85 transition-colors hover:border-[#00E5FF]/60 hover:bg-[#00E5FF]/15"
+                    className="rounded-[5px] border border-white/15 bg-white/[0.06] px-2 py-1 font-mono-tabular text-[11px] font-medium text-white/90 transition-colors hover:border-[#F5D08A]/60 hover:bg-[#F5D08A]/15"
                   >
                     {b.label}
                   </button>

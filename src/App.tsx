@@ -12,6 +12,8 @@ import { TestModeDrawer } from './components/TestModeDrawer';
 import { CalibrationModal } from './components/CalibrationModal';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { Toast, type ToastMessage } from './components/Toast';
+import { Logo } from './components/Logo';
+import { useTheme } from './hooks/useTheme';
 import { useWakeLock } from './hooks/useWakeLock';
 import { audioEngine } from './services/audioEngine';
 import { syncWithTimeServer } from './services/clockSync';
@@ -57,6 +59,7 @@ const MAX_UPLOAD_BYTES = 200 * 1024 * 1024; // 200 MB safety guard for in-browse
 export function App() {
   const localTimezone = useMemo(() => detectLocalTimezone(), []);
   const initialPrefs = useMemo<StoredPreferences>(() => loadPreferences(), []);
+  const { preference: themePreference, resolvedTheme, setPreference: setThemePreference } = useTheme();
 
   // Preferences & Target state
   const [targetMode, setTargetMode] = useState<TargetMode>(
@@ -547,10 +550,12 @@ export function App() {
   }, []);
 
   const handleChooseSongCta = useCallback(() => {
-    document.getElementById('step-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (!song) {
-      window.setTimeout(() => fileInputRef.current?.click(), 380);
+    if (song) {
+      document.getElementById('step-drop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
     }
+    document.getElementById('step-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => fileInputRef.current?.click(), 380);
   }, [song]);
 
   // Target calculations
@@ -957,7 +962,7 @@ export function App() {
   );
 
   return (
-    <div className="relative min-h-screen bg-[#050508] text-white">
+    <div className="relative min-h-screen bg-[var(--md-bg)] text-[var(--md-text)]">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -971,7 +976,13 @@ export function App() {
           onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
           onOpenTestMode={() => setIsTestDrawerOpen(true)}
           onScrollTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          onJumpTo={handleJumpTo}
           isArmed={isArmed}
+          hasSong={Boolean(song)}
+          isCelebrating={isCelebrating}
+          themePreference={themePreference}
+          resolvedTheme={resolvedTheme}
+          onChangeTheme={setThemePreference}
         />
 
         <main id="main-content" className="flex-1">
@@ -981,6 +992,7 @@ export function App() {
             tickEnabled={!isCelebrating}
             nyeYear={nyeTarget.year}
             timezone={timezone}
+            resolvedTheme={resolvedTheme}
             onChooseSong={handleChooseSongCta}
             onTryDemo={() => void handleTryDemo()}
             isDemoLoading={isDemoLoading}
@@ -1019,6 +1031,7 @@ export function App() {
             onChangeDropMs={handleChangeDropMs}
             onReanalyze={handleReanalyze}
             isArmed={isArmed}
+            resolvedTheme={resolvedTheme}
             onRequestSong={handleRequestSong}
             onTryDemo={() => void handleTryDemo()}
           />
@@ -1085,13 +1098,13 @@ export function App() {
           />
         </main>
 
-        <footer className="border-t border-white/[0.06] bg-[#050508]/70 px-4 py-6 text-center text-xs text-white/45 backdrop-blur-md">
-          <p className="font-display font-medium text-white/70">
-            Midnight Drop — Your favorite song. Your perfect moment. Exactly at midnight.
-          </p>
-          <p className="mt-1">
-            All uploaded audio is decoded and analyzed strictly in your browser. Zero server uploads.
-          </p>
+        <footer className="border-t border-[var(--md-border)] bg-[var(--md-bg-subtle)] px-4 py-8 sm:px-6">
+          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
+            <Logo size="sm" />
+            <p className="text-xs text-[var(--md-text-muted)]">
+              Local-first audio timing studio · All audio is decoded &amp; analyzed strictly in your browser.
+            </p>
+          </div>
         </footer>
       </div>
 

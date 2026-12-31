@@ -15,10 +15,10 @@ interface CalibrationModalProps {
 }
 
 /**
- * Interactive audio-visual phase calibration tool.
- * Fires a Web Audio click at t = 0 and flashes the cyan ring after `draftMs` delay.
- * When `draftMs` matches your Bluetooth/speaker codec latency, the click you hear
- * aligns directly with the ring flash — avoiding human reaction-time bias.
+ * Phase-aligned audio-visual latency calibration studio.
+ * Fires a Web Audio click at t = 0 and delays the visual flash by `draftMs`.
+ * When `draftMs` matches real speaker/Bluetooth codec delay, the audible click
+ * aligns directly with the ring flash without reaction-time distortion.
  */
 export function CalibrationModal({
   open,
@@ -113,13 +113,16 @@ export function CalibrationModal({
       }
     };
 
-    void audioEngine.resumeContext().then(() => {
-      if (cancelled) return;
-      triggerPulse();
-      timerRef.current = window.setInterval(triggerPulse, 850);
-    }).catch(() => {
-      if (!cancelled) setRunning(false);
-    });
+    void audioEngine
+      .resumeContext()
+      .then(() => {
+        if (cancelled) return;
+        triggerPulse();
+        timerRef.current = window.setInterval(triggerPulse, 850);
+      })
+      .catch(() => {
+        if (!cancelled) setRunning(false);
+      });
 
     return () => {
       cancelled = true;
@@ -161,59 +164,63 @@ export function CalibrationModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--md-backdrop)] p-4 backdrop-blur-sm"
           onClick={handleClose}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ duration: 0.18 }}
             role="dialog"
             aria-modal="true"
             aria-label="Speaker and Bluetooth Latency Calibration"
-            className="glass-panel-glow relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl p-6 sm:p-7"
+            className="md-panel-elevated relative max-h-[90vh] w-full max-w-lg overflow-y-auto p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               ref={closeBtnRef}
               type="button"
               onClick={handleClose}
-              className="absolute right-4 top-4 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-white/70 hover:text-white"
+              className="md-btn md-btn-ghost absolute right-4 top-4 h-8 w-8 px-0"
               aria-label="Close calibration modal"
             >
-              <X className="h-4.5 w-4.5" />
+              <X className="h-4 w-4" />
             </button>
 
-            <span className="font-mono-tabular text-xs font-semibold uppercase tracking-[0.2em] text-[#00E5FF]">
-              Speaker &amp; Bluetooth Calibration
-            </span>
-            <h2 className="font-display mt-1 text-2xl font-bold text-white">
-              Dial in audio output delay
+            <p className="section-kicker">Audio Calibration</p>
+            <h2 className="font-display mt-1 pr-8 text-xl font-bold tracking-[-0.02em] text-[var(--md-text)]">
+              Speaker &amp; Bluetooth delay
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-white/60">
-              Start the pulse below and slide the offset until the click you <strong className="text-white">hear</strong>{' '}
-              lines up with the cyan ring flash (flash is delayed by your offset). Bluetooth typically
-              needs <strong className="text-white">60–220 ms</strong>; wired speakers <strong className="text-white">0–20 ms</strong>.
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--md-text-secondary)]">
+              Start the pulse and adjust the offset until the click you{' '}
+              <strong className="text-[var(--md-text)]">hear</strong> aligns with the visual flash
+              (flash is delayed by your offset). Bluetooth typically adds{' '}
+              <strong className="text-[var(--md-text)]">60–220 ms</strong>; wired audio{' '}
+              <strong className="text-[var(--md-text)]">0–20 ms</strong>.
             </p>
 
-            {/* Pulse visual */}
-            <div className="my-6 flex flex-col items-center gap-4 rounded-2xl border border-white/[0.08] bg-black/35 py-7">
+            {/* Phase alignment scope */}
+            <div className="md-well my-5 flex flex-col items-center gap-4 py-7">
               <div className="relative flex h-24 w-24 items-center justify-center">
+                {/* Crosshair ticks */}
+                <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--md-border)]" aria-hidden="true" />
+                <span className="absolute inset-y-0 left-1/2 w-px bg-[var(--md-border)]" aria-hidden="true" />
                 <span
                   className={`absolute inset-0 rounded-full border-2 transition-all duration-100 ${
                     flash
-                      ? 'scale-125 border-[#00E5FF] opacity-100 shadow-[0_0_40px_rgba(0,229,255,0.75)]'
-                      : 'scale-95 border-white/20 opacity-40'
+                      ? 'scale-110 border-[var(--md-accent)] opacity-100'
+                      : 'scale-95 border-[var(--md-border-strong)] opacity-60'
                   }`}
                 />
                 <div
-                  className={`flex h-16 w-16 items-center justify-center rounded-full transition-all duration-75 ${
+                  className={`relative z-10 flex h-14 w-14 items-center justify-center rounded-full border transition-all duration-75 ${
                     flash
-                      ? 'scale-110 bg-[#00E5FF] text-[#050508] shadow-[0_0_32px_#00E5FF]'
-                      : 'bg-white/10 text-white/70'
+                      ? 'border-[var(--md-accent)] bg-[var(--md-accent)] text-white'
+                      : 'border-[var(--md-border-strong)] bg-[var(--md-surface)] text-[var(--md-text-secondary)]'
                   }`}
                 >
-                  <Volume2 className="h-6 w-6" />
+                  <Volume2 className="h-5 w-5" />
                 </div>
               </div>
 
@@ -221,10 +228,8 @@ export function CalibrationModal({
                 <button
                   type="button"
                   onClick={() => setRunning((prev) => !prev)}
-                  className={`rounded-xl px-5 py-2.5 text-xs font-bold transition-all ${
-                    running
-                      ? 'border border-[#FF2D95]/50 bg-[#FF2D95]/20 text-[#ffd1e8]'
-                      : 'bg-[#00E5FF] text-[#050508] hover:bg-[#5eeeff]'
+                  className={`md-btn h-9 px-4 text-xs ${
+                    running ? 'md-btn-drop' : 'md-btn-primary'
                   }`}
                 >
                   {running ? 'Stop Pulse' : 'Start Audio Pulse'}
@@ -234,65 +239,65 @@ export function CalibrationModal({
                   type="button"
                   disabled={!running}
                   onClick={handleTap}
-                  className="rounded-xl border border-white/20 bg-white/[0.07] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.15] disabled:opacity-40"
+                  className="md-btn md-btn-secondary h-9 px-4 text-xs"
                 >
                   Tap On Sound (Reference)
                 </button>
               </div>
 
               {medianTapMs !== null && (
-                <p className="px-4 text-center font-mono-tabular text-[11px] text-white/55">
-                  Median tap: <strong className="text-white">{medianTapMs} ms</strong> ({tapSamples.length} taps)
-                  <span className="ml-1 block text-white/40">
-                    Raw tap includes ~150–250 ms human reaction time — align the flash &amp; click by ear/eye for best accuracy.
+                <p className="px-4 text-center font-mono-tabular text-[11px] text-[var(--md-text-secondary)]">
+                  Median tap: <strong className="text-[var(--md-text)]">{medianTapMs} ms</strong> ({tapSamples.length} taps)
+                  <span className="mt-0.5 block text-[10px] text-[var(--md-text-muted)]">
+                    Includes ~150–250 ms human reaction time — align flash &amp; click directly for accuracy.
                   </span>
                 </p>
               )}
             </div>
 
-            {/* Accounting mode — prevents double counting */}
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-white/80">
-                Latency Accounting Mode (No Double-Counting)
+            {/* Accounting mode */}
+            <div>
+              <span className="mb-2 block font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--md-text-muted)]">
+                Accounting Mode (Prevents Double-Counting)
               </span>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
                   aria-pressed={draftMode === 'auto-plus-manual'}
                   onClick={() => setDraftMode('auto-plus-manual')}
-                  className={`rounded-xl border p-3 text-left text-xs transition-all ${
+                  className={`rounded-[8px] border p-3 text-left text-xs transition-colors ${
                     draftMode === 'auto-plus-manual'
-                      ? 'border-[#00E5FF]/60 bg-[#00E5FF]/12 text-white'
-                      : 'border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25'
+                      ? 'border-[var(--md-accent-border)] bg-[var(--md-accent-soft)] text-[var(--md-text)]'
+                      : 'border-[var(--md-border)] bg-[var(--md-surface-well)] text-[var(--md-text-secondary)] hover:border-[var(--md-border-strong)]'
                   }`}
                 >
                   <p className="font-semibold">Auto + Extra Manual</p>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    Adds browser ({reportedLatencyMs.toFixed(1)} ms) + your extra offset.
+                  <p className="mt-0.5 font-mono-tabular text-[10px] text-[var(--md-text-muted)]">
+                    Browser ({reportedLatencyMs.toFixed(1)} ms) + offset
                   </p>
                 </button>
                 <button
                   type="button"
                   aria-pressed={draftMode === 'manual-only'}
                   onClick={() => setDraftMode('manual-only')}
-                  className={`rounded-xl border p-3 text-left text-xs transition-all ${
+                  className={`rounded-[8px] border p-3 text-left text-xs transition-colors ${
                     draftMode === 'manual-only'
-                      ? 'border-[#FF2D95]/60 bg-[#FF2D95]/12 text-white'
-                      : 'border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25'
+                      ? 'border-[var(--md-drop-border)] bg-[var(--md-drop-soft)] text-[var(--md-text)]'
+                      : 'border-[var(--md-border)] bg-[var(--md-surface-well)] text-[var(--md-text-secondary)] hover:border-[var(--md-border-strong)]'
                   }`}
                 >
                   <p className="font-semibold">Manual Total Override</p>
-                  <p className="mt-0.5 text-[11px] text-white/55">
-                    Ignores browser report — prevents double-counting.
+                  <p className="mt-0.5 font-mono-tabular text-[10px] text-[var(--md-text-muted)]">
+                    Ignores browser latency report
                   </p>
                 </button>
               </div>
             </div>
 
-            {/* Slider + exact numeric input */}
+            {/* Slider + numeric input */}
             <div className="mt-5">
               <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-                <label htmlFor="calib-latency-input" className="text-white/75">
+                <label htmlFor="calib-latency-input" className="text-[var(--md-text-secondary)]">
                   {draftMode === 'manual-only' ? 'Total manual latency' : 'Extra unmeasured delay'}
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -309,9 +314,9 @@ export function CalibrationModal({
                         setDraftMs(Math.max(0, Math.min(2000, Math.round(val))));
                       }
                     }}
-                    className="font-mono-tabular w-20 rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-right text-xs font-bold text-[#00E5FF] outline-none focus:border-[#00E5FF]"
+                    className="md-input font-mono-tabular h-8 w-20 px-2 text-right text-xs font-semibold"
                   />
-                  <span className="font-mono-tabular text-white/50">ms</span>
+                  <span className="font-mono-tabular text-[var(--md-text-muted)]">ms</span>
                 </div>
               </div>
               <input
@@ -322,18 +327,18 @@ export function CalibrationModal({
                 value={Math.min(1000, draftMs)}
                 onChange={(e) => setDraftMs(Number(e.target.value))}
                 aria-label="Calibration latency offset in milliseconds"
-                className="neon-range w-full"
+                className="studio-range w-full"
               />
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {[0, 20, 60, 120, 180, 250, 400].map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     onClick={() => setDraftMs(preset)}
-                    className={`rounded-lg border px-2.5 py-1 font-mono-tabular text-[11px] transition-colors ${
+                    className={`rounded-[5px] border px-2 py-1 font-mono-tabular text-[11px] transition-colors ${
                       draftMs === preset
-                        ? 'border-[#00E5FF]/60 bg-[#00E5FF]/20 text-white'
-                        : 'border-white/10 bg-white/[0.03] text-white/60 hover:text-white'
+                        ? 'border-[var(--md-accent-border)] bg-[var(--md-accent-soft)] text-[var(--md-accent)]'
+                        : 'border-[var(--md-border)] bg-[var(--md-surface-well)] text-[var(--md-text-secondary)] hover:text-[var(--md-text)]'
                     }`}
                   >
                     {preset}ms
@@ -342,14 +347,14 @@ export function CalibrationModal({
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs">
-              <span className="text-white/65">Single total compensation applied:</span>
-              <span className="font-mono-tabular text-sm font-bold text-white">
+            <div className="md-well mt-5 flex items-center justify-between px-4 py-3 text-xs">
+              <span className="text-[var(--md-text-secondary)]">Single total compensation applied</span>
+              <span className="font-mono-tabular text-sm font-bold text-[var(--md-text)]">
                 −{effectiveTotal.toFixed(1)} ms
               </span>
             </div>
 
-            <div className="mt-6 flex items-center justify-between gap-2">
+            <div className="mt-5 flex items-center justify-between gap-2 border-t border-[var(--md-border)] pt-4">
               <button
                 type="button"
                 onClick={() => {
@@ -357,17 +362,13 @@ export function CalibrationModal({
                   setDraftMs(0);
                   setTapSamples([]);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-3.5 py-2.5 text-xs font-medium text-white/70 hover:bg-white/[0.08] hover:text-white"
+                className="md-btn md-btn-secondary h-9 px-3.5 text-xs"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset
               </button>
-              <button
-                type="button"
-                onClick={handleSave}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#00E5FF] px-5 py-2.5 text-xs font-bold text-[#050508] transition-opacity hover:opacity-95"
-              >
-                <Check className="h-4 w-4" />
+              <button type="button" onClick={handleSave} className="md-btn md-btn-primary h-9 px-4 text-xs">
+                <Check className="h-3.5 w-3.5" />
                 Apply Compensation
               </button>
             </div>

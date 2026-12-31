@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 
 export interface ToastMessage {
   id: number;
@@ -15,7 +15,7 @@ interface ToastProps {
 export function Toast({ toast, onDismiss }: ToastProps) {
   return (
     <div
-      className="pointer-events-none fixed bottom-5 right-5 z-[80] max-w-sm"
+      className="pointer-events-none fixed bottom-4 right-4 z-[80] max-w-sm"
       role="status"
       aria-live="polite"
       aria-atomic="true"
@@ -24,24 +24,25 @@ export function Toast({ toast, onDismiss }: ToastProps) {
         {toast && (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-xl ${
-              toast.tone === 'success'
-                ? 'border-emerald-400/40 bg-[#071912]/95 text-emerald-100'
-                : toast.tone === 'warn'
-                  ? 'border-amber-400/45 bg-[#1b1407]/95 text-amber-100'
-                  : 'border-white/20 bg-[#0d1018]/95 text-white/90'
-            }`}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            className="md-panel-elevated pointer-events-auto flex items-start gap-2.5 px-3.5 py-3 text-xs font-medium text-[var(--md-text)]"
           >
+            {toast.tone === 'success' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--md-success)]" />
+            ) : toast.tone === 'warn' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--md-warning)]" />
+            ) : (
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--md-accent)]" />
+            )}
             <span className="flex-1 leading-relaxed">{toast.message}</span>
             <button
               type="button"
               onClick={onDismiss}
               aria-label="Dismiss notification"
-              className="-mr-1 -mt-0.5 rounded-md p-0.5 text-current opacity-60 transition-opacity hover:opacity-100"
+              className="-mr-1 -mt-0.5 rounded-[5px] p-1 text-[var(--md-text-muted)] transition-colors hover:bg-[var(--md-hover-surface)] hover:text-[var(--md-text)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
